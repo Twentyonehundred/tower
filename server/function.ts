@@ -1,5 +1,5 @@
-import { handle, type GameRequest } from '../../server/handler.ts';
-import { firebaseStore, verifyToken } from '../../server/firebase.ts';
+import { handle, type GameRequest } from './handler.ts';
+import { firebaseStore, verifyToken } from './firebase.ts';
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
@@ -18,5 +18,3 @@ export default async (req: Request): Promise<Response> => {
     return json({ ok: false, error: 'Server error.' }, 500);
   }
 };
-
-export const config = { path: '/api/game' };

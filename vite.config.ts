@@ -13,7 +13,7 @@ function localApi(): Plugin {
         try {
           const chunks: Buffer[] = [];
           for await (const c of req) chunks.push(c as Buffer);
-          const mod = await server.ssrLoadModule(path.join(root, 'netlify/functions/game.ts'));
+          const mod = await server.ssrLoadModule(path.join(root, 'server/function.ts'));
           const request = new Request('http://local/api/game', {
             method: req.method,
             headers: req.headers as Record<string, string>,

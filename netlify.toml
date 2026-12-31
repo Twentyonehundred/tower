@@ -2,7 +2,16 @@
   command = "npm run build"
   publish = "dist"
 
+[build.environment]
+  NODE_VERSION = "22"
+
+# The function is pre-bundled by `npm run build:fn` (see package.json) into
+# netlify/functions/game.mjs, so Netlify just ships it.
 [functions]
   directory = "netlify/functions"
-  node_bundler = "esbuild"
-  external_node_modules = ["firebase-admin"]
+
+[[redirects]]
+  from = "/api/game"
+  to = "/.netlify/functions/game"
+  status = 200
+  force = true

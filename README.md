@@ -5,7 +5,7 @@ Design and rules: see [DESIGN.md](DESIGN.md).
 
 ## How it fits together
 - **Web app** (`client/`): React + Vite, hosted on Netlify. Everyone opens it on their phone.
-- **Game function** (`netlify/functions/game.ts` → `server/handler.ts`): every action goes
+- **Game function** (`server/function.ts` → `server/handler.ts`, pre-bundled to `netlify/functions/game.mjs` at build time): every action goes
   through this. It's the only thing that can read or change the real game state.
 - **Rules engine** (`shared/engine.ts`): pure game logic, unit tested.
 - **Firebase Realtime Database**: stores each room. Each phone can read only its own view
