@@ -3,6 +3,7 @@
 // Storage is behind the Store interface so this can be tested without Firebase.
 
 import {
+  MISSION_TYPES,
   act,
   addPlayer,
   applyPresence,
@@ -106,7 +107,7 @@ export async function handle(
       return null; // if the room does exist, Firebase retries with real data
     }
     const t = now();
-    const s: GameState = JSON.parse(room.state);
+    const s = normalize(JSON.parse(room.state), t);
     applyPresence(s, presence);
     const member = !!s.players[uid];
     const needsMember = req.action !== 'join' && req.action !== 'tick';
@@ -170,6 +171,20 @@ function sanitizeSettings(patch: Partial<Settings> | undefined): Partial<Setting
   if ('endgameAt' in patch && n(patch.endgameAt, 2, 6) !== undefined) out.endgameAt = n(patch.endgameAt, 2, 6)!;
   if (typeof patch.quick === 'boolean') out.quick = patch.quick;
   if (typeof patch.hideEndgameRoles === 'boolean') out.hideEndgameRoles = patch.hideEndgameRoles;
+  if (Array.isArray(patch.missions)) {
+    const valid = MISSION_TYPES.filter((m) => patch.missions!.includes(m));
+    if (valid.length) out.missions = valid;
+  }
   if (typeof patch.minPlayers === 'number' && [3, 4, 5, 6].includes(patch.minPlayers)) out.minPlayers = patch.minPlayers;
   return out;
+}
+
+/** Fill in fields added since a room was saved, so older rooms keep working. */
+function normalize(saved: GameState, now: number): GameState {
+  const fresh = createGame(saved.code, now);
+  const s: GameState = { ...fresh, ...saved, settings: { ...fresh.settings, ...saved.settings } };
+  const ph = s.phase as { type: string; mission?: unknown };
+  // A game saved mid-mission by an older version can't be continued.
+  if ((ph.type === 'mission' && !ph.mission) || !('lastChange' in saved)) resetToLobby(s, now);
+  return s;
 }

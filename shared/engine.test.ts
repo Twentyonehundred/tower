@@ -313,3 +313,115 @@ describe('missions', () => {
     expect(phase(s)).toMatchObject({ type: 'missionResult', success: true, shieldGiven: true });
   });
 });
+
+describe('recruitment', () => {
+  /** 9 players, banish one specific player and go to night. */
+  function banishThenNight(pickVictim: (s: GameState) => string, seed = 21) {
+    const { s, rng } = humanGame(9, seed);
+    const victim = pickVictim(s);
+    s.phase = { ...s.phase, type: 'discussion' } as Phase;
+    for (const id of s.order) act(s, id, { kind: 'ready' }, rng, 0);
+    for (const id of s.order) act(s, id, { kind: 'vote', target: id === victim ? s.order.find((x) => x !== victim)! : victim }, rng, 0);
+    let ph = phase(s);
+    if (ph.type !== 'voteReveal') throw new Error();
+    for (const v of ph.votes) {
+      act(s, v.voter, { kind: 'reveal' }, rng, 0);
+      act(s, v.voter, { kind: 'next' }, rng, 0);
+    }
+    act(s, s.order[0], { kind: 'continue' }, rng, 0);
+    act(s, victim, { kind: 'reveal' }, rng, 0);
+    act(s, s.order[0], { kind: 'continue' }, rng, 0);
+    ph = phase(s);
+    expect(ph.type).toBe('night');
+    return { s, rng, victim };
+  }
+  const traitorsOf = (s: GameState) => s.order.filter((id) => s.players[id].alive && s.players[id].role === 'traitor');
+  const faithfulOf = (s: GameState) => s.order.filter((id) => s.players[id].alive && s.players[id].role === 'faithful');
+
+  it('after a Traitor is banished, the others can recruit instead of murdering', () => {
+    const { s, rng } = banishThenNight((s) => s.order.find((id) => s.players[id].role === 'traitor')!);
+    const traitors = traitorsOf(s);
+    expect(traitors).toHaveLength(2);
+    expect(viewFor(s, traitors[0]).traitor?.canRecruit).toBe(true);
+    const target = faithfulOf(s)[0];
+    for (const t of traitors) act(s, t, { kind: 'night', target, recruit: true }, rng, 0);
+    for (const f of faithfulOf(s)) act(s, f, { kind: 'night', target: traitors[0] }, rng, 0);
+    expect(phase(s).type).toBe('night'); // waiting for the answer
+    expect(viewFor(s, target).me?.offer).toEqual({ ultimatum: false, fromCastle: false, response: null });
+    expect(viewFor(s, faithfulOf(s)[1]).me?.offer).toBeUndefined();
+    expect(act(s, faithfulOf(s)[1], { kind: 'offer', accept: true }, rng, 0)).toMatch(/no offer/);
+    act(s, target, { kind: 'offer', accept: true }, rng, 0);
+    expect(phase(s)).toMatchObject({ type: 'breakfast', murdered: null });
+    expect(s.players[target].role).toBe('traitor');
+    expect(viewFor(s, target).traitor?.team).toContain(target);
+  });
+
+  it('a lone Traitor makes an ultimatum: refusing is fatal', () => {
+    const { s, rng } = humanGame(9, 21);
+    // Make only one Traitor and pretend one was just banished.
+    const [keep, ...rest] = traitorsOf(s);
+    for (const id of rest) s.players[id].role = 'faithful';
+    s.canRecruit = true;
+    s.phase = { ...s.phase, type: 'night' } as Phase;
+    const target = faithfulOf(s)[0];
+    s.players[target].shield = true;
+    act(s, keep, { kind: 'night', target, recruit: true }, rng, 0);
+    expect(s.offer).toMatchObject({ target, ultimatum: true });
+    for (const f of faithfulOf(s)) act(s, f, { kind: 'night', target: keep }, rng, 0);
+    act(s, target, { kind: 'offer', accept: false }, rng, 0);
+    expect(phase(s)).toMatchObject({ type: 'breakfast', murdered: target });
+  });
+
+  it("if the last Traitor is banished early, the castle secretly offers someone the role", () => {
+    const { s, rng } = humanGame(9, 21);
+    const [only, ...rest] = traitorsOf(s);
+    for (const id of rest) s.players[id].role = 'faithful';
+    s.phase = { ...s.phase, type: 'discussion' } as Phase;
+    for (const id of s.order) act(s, id, { kind: 'ready' }, rng, 0);
+    for (const id of s.order) act(s, id, { kind: 'vote', target: id === only ? s.order.find((x) => x !== only)! : only }, rng, 0);
+    let ph = phase(s);
+    if (ph.type !== 'voteReveal') throw new Error();
+    for (const v of ph.votes) {
+      act(s, v.voter, { kind: 'reveal' }, rng, 0);
+      act(s, v.voter, { kind: 'next' }, rng, 0);
+    }
+    act(s, s.order[0], { kind: 'continue' }, rng, 0);
+    act(s, only, { kind: 'reveal' }, rng, 0);
+    act(s, s.order[0], { kind: 'continue' }, rng, 0);
+    ph = phase(s);
+    expect(ph.type).toBe('night'); // the game goes on
+    expect(s.offer).toMatchObject({ ultimatum: true, fromCastle: true });
+    const target = s.offer!.target;
+    for (const f of faithfulOf(s)) act(s, f, { kind: 'night', target: faithfulOf(s).find((x) => x !== f)! }, rng, 0);
+    act(s, target, { kind: 'offer', accept: true }, rng, 0);
+    expect(phase(s)).toMatchObject({ type: 'breakfast', murdered: null });
+    expect(traitorsOf(s)).toEqual([target]);
+  });
+});
+
+describe('double presses', () => {
+  it('a turn button pressed twice for the same step only moves on once', () => {
+    const { s, rng } = humanGame(6, 3);
+    s.phase = { ...s.phase, type: 'discussion' } as Phase;
+    for (let i = 0; i < 6; i++) act(s, `p${i}`, { kind: 'ready' }, rng, 0);
+    for (let i = 0; i < 6; i++) act(s, `p${i}`, { kind: 'vote', target: i === 0 ? 'p1' : 'p0' }, rng, 0);
+    const ph = phase(s);
+    if (ph.type !== 'voteReveal') throw new Error();
+    const first = ph.votes[0].voter;
+    s.players[first].connected = false; // away, so anyone may press for them
+    const others = s.order.filter((id) => id !== first);
+    const key = () => {
+      const p = phase(s);
+      return p.type === 'voteReveal' ? `${p.id}:${p.cursor}:${p.revealed ? 1 : 0}` : '';
+    };
+    const revealKey = key();
+    expect(act(s, others[0], { kind: 'reveal', step: revealKey }, rng, 0)).toBeNull();
+    expect(act(s, others[1], { kind: 'reveal', step: revealKey }, rng, 0)).toBe('Already moved on.');
+    const nextKey = key();
+    expect(act(s, others[0], { kind: 'next', step: nextKey }, rng, 0)).toBeNull();
+    expect(act(s, others[1], { kind: 'next', step: nextKey }, rng, 0)).toBe('Already moved on.');
+    const after = phase(s);
+    if (after.type !== 'voteReveal') throw new Error();
+    expect(after.cursor).toBe(1);
+  });
+});

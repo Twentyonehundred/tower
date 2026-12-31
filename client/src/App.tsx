@@ -1,10 +1,14 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import QRCode from 'qrcode';
 import { call, configured, seat, signIn } from './firebase.ts';
-import { useNow, usePresence, useRoom, useServerOffset, useTicker } from './useGame.ts';
+import { useNow, useOnline, usePresence, useRoom, useServerOffset, useTicker, useTurnBuzz } from './useGame.ts';
 import { PHASE_TITLES, PhaseScreen, Players } from './screens.tsx';
 import { HoldToView, RoleWord, type Ctx } from './ui.tsx';
 import type { GameRequest } from '../../server/handler.ts';
+import { MISSION_NAMES, STALE_STEP, stepKey } from '../../shared/names.ts';
+import type { Input, MissionType } from '../../shared/types.ts';
+
+const MISSION_LIST: MissionType[] = ['envelopes', 'vault', 'hold', 'quiz'];
 
 // ---------- URL helpers (room code and test seat live in the URL) ----------
 
@@ -41,6 +45,8 @@ export function App() {
   const { view, status } = useRoom(code, uid);
   usePresence(code, uid, !!view?.me);
   useTicker(view, offset);
+  useTurnBuzz(view);
+  const online = useOnline();
 
   useEffect(() => {
     if (configured) signIn().then((u) => setUid(u.uid), (e) => setError(String(e)));
@@ -65,7 +71,8 @@ export function App() {
 
   const send = async (req: GameRequest) => {
     const res = await call(req);
-    if (!res.ok) setError(res.error);
+    // Someone else already pressed it: nothing to tell the user.
+    if (!res.ok && res.error !== STALE_STEP) setError(res.error);
     return res.ok;
   };
   const goTo = (c: string | null) => {
@@ -88,13 +95,19 @@ export function App() {
     );
   else {
     const name = (id: string | null | undefined) => view.players.find((p) => p.id === id)?.name ?? '?';
-    const ctx: Ctx = { view, now, send, act: (input) => send({ action: 'act', code: view.code, input }), name };
+    const act = (input: Input) => {
+      // Turn buttons say which step they were pressed for, so double taps only count once.
+      const tagged = input.kind === 'reveal' || input.kind === 'next' || input.kind === 'continue' ? { ...input, step: stepKey(view.phase) } : input;
+      return send({ action: 'act', code: view.code, input: tagged });
+    };
+    const ctx: Ctx = { view, now, send, act, name };
     body = <Game ctx={ctx} onLeave={() => goTo(null)} />;
   }
 
   return (
     <div className={`app ${embedded ? 'embedded' : ''} phase-${view?.phase.type ?? 'home'}`}>
       {seat && !embedded && <div className="seat-badge">seat {seat}</div>}
+      {!online && <div className="offline">Connection lost. Reconnecting…</div>}
       {body}
       {error && (
         <div className="toast" onClick={() => setError(null)}>
@@ -333,6 +346,24 @@ function Lobby({ ctx, onLeave }: { ctx: Ctx; onLeave: () => void }) {
               onChange={(e) => send({ action: 'settings', code, patch: { hideEndgameRoles: e.target.checked } })}
             />
           </label>
+          <div className="eyebrow">Missions</div>
+          {MISSION_LIST.map((m) => (
+            <label key={m} className="row">
+              {MISSION_NAMES[m]}
+              <input
+                type="checkbox"
+                checked={s.missions.includes(m)}
+                disabled={s.missions.length === 1 && s.missions.includes(m)}
+                onChange={(e) =>
+                  send({
+                    action: 'settings',
+                    code,
+                    patch: { missions: e.target.checked ? [...s.missions, m] : s.missions.filter((x) => x !== m) },
+                  })
+                }
+              />
+            </label>
+          ))}
           <hr />
           <div className="eyebrow">Testing</div>
           <div className="row">
@@ -381,7 +412,8 @@ function TestTable({ n }: { n: number }) {
     const res = await call({ action: 'create', name: 'Player 1' });
     if (!res.ok) return setError(res.error);
     // Test games default to quick mode.
-    await call({ action: 'settings', code: res.code, patch: { quick: true } });
+    const missions = params.get('missions')?.split(',') as MissionType[] | undefined;
+    await call({ action: 'settings', code: res.code, patch: { quick: true, ...(missions ? { missions } : {}) } });
     setCode(res.code);
     history.replaceState(null, '', `${location.pathname}?grid=${n}&room=${res.code}&own=1`);
   };

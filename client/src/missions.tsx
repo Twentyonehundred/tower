@@ -95,6 +95,7 @@ export function MissionPlay({ ctx }: { ctx: Ctx }) {
 function Envelopes({ ctx, m }: { ctx: Ctx; m: Extract<MissionPublic, { type: 'envelopes' }> }) {
   const me = ctx.view.me;
   const [team, setTeam] = useState<string[]>([]);
+  const [note, setNote] = useState(false);
   const leaderAway = !ctx.view.players.find((p) => p.id === m.leader)?.connected;
   const iLead = isMe(ctx, m.leader) || (leaderAway && !!me);
 
@@ -145,15 +146,15 @@ function Envelopes({ ctx, m }: { ctx: Ctx; m: Extract<MissionPublic, { type: 'en
         ) : (
           <>
             <p>Seal your envelope in secret. Keep your screen hidden.</p>
+            {note && <p className="small faithful">You’re Faithful, so you can only seal Succeed.</p>}
             <div className="picker">
               <button className="pick big-pick" onClick={() => ctx.act({ kind: 'envelope', choice: 'succeed' })}>
                 ✉ Succeed
               </button>
-              {/* Faithful players see the same two buttons; theirs just can't be chosen. */}
+              {/* Faithful players see exactly the same buttons; theirs just explains privately. */}
               <button
                 className="pick big-pick"
-                disabled={me.role !== 'traitor'}
-                onClick={() => ctx.act({ kind: 'envelope', choice: 'sabotage' })}
+                onClick={() => (me.role === 'traitor' ? ctx.act({ kind: 'envelope', choice: 'sabotage' }) : setNote(true))}
               >
                 ✉ Sabotage
               </button>

@@ -122,3 +122,40 @@ export function useTicker(view: View | null, offset: number) {
     return () => clearInterval(t);
   }, [offset]);
 }
+
+/** False once the connection to Firebase drops (after having connected). */
+export function useOnline(): boolean {
+  const [online, setOnline] = useState(true);
+  useEffect(() => {
+    let connectedOnce = false;
+    return onValue(ref(db, '.info/connected'), (s) => {
+      if (s.val() === true) connectedOnce = true;
+      setOnline(s.val() === true || !connectedOnce);
+    });
+  }, []);
+  return online;
+}
+
+/** Is the game waiting for this player to do something only they can do? */
+export function myTurn(view: View | null): string | null {
+  const me = view?.me;
+  if (!view || !me) return null;
+  const ph = view.phase;
+  if (ph.type === 'voteReveal' && !ph.done && ph.votes[ph.cursor]?.voter === me.id) return 'vote:' + ph.id + ':' + ph.cursor;
+  if (ph.type === 'banishReveal' && !ph.revealed && ph.playerId === me.id) return 'banish:' + ph.id;
+  if (ph.type === 'finalReveal' && !ph.done && ph.order[ph.cursor]?.player === me.id) return 'final:' + ph.id + ':' + ph.cursor;
+  if (ph.type === 'mission' && ph.mission.type === 'envelopes' && ph.mission.step === 'team' && ph.mission.leader === me.id) return 'leader:' + ph.id;
+  if (ph.type === 'mission' && ph.mission.type === 'vault' && ph.mission.keyholder === me.id) return 'key:' + ph.id;
+  if (me.offer && me.offer.response == null) return 'offer:' + ph.id;
+  return null;
+}
+
+/** Buzz the phone when it becomes this player's turn. */
+export function useTurnBuzz(view: View | null) {
+  const turn = myTurn(view);
+  const last = useRef<string | null>(null);
+  useEffect(() => {
+    if (turn && turn !== last.current) navigator.vibrate?.([120, 60, 120]);
+    last.current = turn;
+  }, [turn]);
+}

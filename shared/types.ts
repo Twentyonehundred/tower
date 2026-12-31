@@ -11,6 +11,8 @@ export interface Settings {
   /** banished players' roles stay hidden once the endgame starts */
   hideEndgameRoles: boolean;
   minPlayers: number;
+  /** which missions can come up */
+  missions: MissionType[];
 }
 
 export interface Player {
@@ -142,14 +144,15 @@ export type Input =
   // stored per player for the current phase
   | { kind: 'ready' }
   | { kind: 'vote'; target: string }
-  | { kind: 'night'; target: string }
+  | { kind: 'night'; target: string; recruit?: boolean }
+  | { kind: 'offer'; accept: boolean }
   | { kind: 'final'; choice: FinalChoice }
   | { kind: 'envelope'; choice: 'succeed' | 'sabotage' }
   | { kind: 'answer'; option: number }
   // controls that move things along
-  | { kind: 'continue' }
-  | { kind: 'reveal' }
-  | { kind: 'next' }
+  | { kind: 'continue'; step?: string }
+  | { kind: 'reveal'; step?: string }
+  | { kind: 'next'; step?: string }
   | { kind: 'team'; ids: string[] }
   | { kind: 'vaultCode'; code: number[] }
   | { kind: 'hold'; down: boolean };
@@ -193,6 +196,10 @@ export interface GameState {
   missionSecret: MissionSecret | null;
   objective: Objective | null;
   objectiveAchieved: boolean | null;
+  /** the Traitors may recruit tonight instead of murdering (a Traitor was just banished) */
+  canRecruit: boolean;
+  /** a secret offer to become a Traitor, made tonight */
+  offer: null | { target: string; ultimatum: boolean; fromCastle: boolean; response: boolean | null };
 }
 
 // ---------- what a single phone is allowed to see ----------
@@ -226,6 +233,8 @@ export interface View {
     /** mission details only this player gets */
     vaultDigits?: { position: number; digit: number; fake?: number }[];
     holding?: boolean;
+    /** a secret offer to join the Traitors, if one has been made to me tonight */
+    offer?: { ultimatum: boolean; fromCastle: boolean; response: boolean | null };
   };
   /** only present for Traitors */
   traitor?: {
@@ -234,6 +243,8 @@ export interface View {
     chat: ChatMessage[];
     objective: (Objective & { achieved: boolean | null }) | null;
     quizAnswer?: number;
+    canRecruit?: boolean;
+    offer?: { target: string; ultimatum: boolean; response: boolean | null };
   };
   /** only present when the game is over */
   suspicions?: Suspicion[];

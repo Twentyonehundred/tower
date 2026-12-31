@@ -267,6 +267,7 @@ function Night({ ctx }: { ctx: Ctx }) {
   const { view, name, send } = ctx;
   const me = view.me;
   const [msg, setMsg] = useState('');
+  const [recruitMode, setRecruitMode] = useState(false);
   if (!me?.alive)
     return (
       <Card className="center night-card">
@@ -277,54 +278,60 @@ function Night({ ctx }: { ctx: Ctx }) {
     );
 
   const others = alivePlayers(ctx).filter((p) => p.id !== me.id);
-  const selected = me.input?.kind === 'night' ? me.input.target : undefined;
+  const myPick = me.input?.kind === 'night' ? me.input : undefined;
   const t = view.traitor;
+  const offerCard = me.offer && <OfferCard ctx={ctx} />;
 
-  if (me.role === 'traitor' && t) {
+  if (me.role === 'traitor' && t && !(me.offer && me.offer.response)) {
     const targets = others.filter((p) => !t.team.includes(p.id)).map((p) => p.id);
     const teamAlive = t.team.filter((id) => view.players.find((p) => p.id === id)?.alive);
     const picks = teamAlive.map((id) => t.picks[id]);
     const agreed = picks.length > 0 && picks.every((x) => x && x === picks[0]);
+    const recruiting = t.canRecruit && recruitMode;
     return (
       <Card className="night-card">
         <div className="moon">☾</div>
-        <p>Choose someone. Every Traitor must choose the same person.</p>
-        <PlayerPicker
-          ctx={ctx}
-          options={targets}
-          selected={selected}
-          onPick={(target) => ctx.act({ kind: 'night', target })}
-          extra={(id) => {
-            const who = teamAlive.filter((tid) => tid !== me.id && t.picks[tid] === id);
-            return who.length ? <span className="pick-note">{who.map(name).join(', ')}</span> : null;
-          }}
-        />
-        <p className="muted small">{agreed ? 'You all agree.' : 'Not agreed yet.'}</p>
-        {teamAlive.length > 1 && (
+        {t.offer ? (
+          <p className="center-text">
+            {t.offer.response == null
+              ? `Your offer has been made to ${name(t.offer.target)}. Waiting for their answer…`
+              : t.offer.response
+                ? `${name(t.offer.target)} accepted. They are now one of you.`
+                : `${name(t.offer.target)} refused.${t.offer.ultimatum ? ' They will not see the morning.' : ''}`}
+          </p>
+        ) : (
           <>
-            <div className="chat">
-              {t.chat.length === 0 && <div className="muted small">Messages to your fellow Traitors appear here.</div>}
-              {t.chat.slice(-8).map((m, i) => (
-                <div key={i}>
-                  <strong>{isMe(ctx, m.from) ? 'You' : name(m.from)}:</strong> {m.text}
-                </div>
-              ))}
-            </div>
-            <form
-              className="row"
-              onSubmit={(e) => {
-                e.preventDefault();
-                if (msg.trim()) send({ action: 'chat', code: view.code, text: msg });
-                setMsg('');
+            {t.canRecruit && (
+              <div className="mode-toggle">
+                <button className={!recruitMode ? 'on' : ''} onClick={() => setRecruitMode(false)}>
+                  Murder
+                </button>
+                <button className={recruitMode ? 'on' : ''} onClick={() => setRecruitMode(true)}>
+                  Recruit
+                </button>
+              </div>
+            )}
+            <p>
+              {recruiting
+                ? teamAlive.length <= 1
+                  ? 'Recruit someone instead of murdering. You’re alone, so it’s an ultimatum: join you or be murdered.'
+                  : 'Recruit someone instead of murdering. They can say no, and then nobody dies tonight.'
+                : 'Choose someone to murder. Every Traitor must choose the same person.'}
+            </p>
+            <PlayerPicker
+              ctx={ctx}
+              options={targets}
+              selected={myPick && !!myPick.recruit === recruiting ? myPick.target : undefined}
+              onPick={(target) => ctx.act({ kind: 'night', target, recruit: recruiting })}
+              extra={(id) => {
+                const who = teamAlive.filter((tid) => tid !== me.id && t.picks[tid] === id);
+                return who.length ? <span className="pick-note">{who.map(name).join(', ')}</span> : null;
               }}
-            >
-              <input value={msg} onChange={(e) => setMsg(e.target.value)} placeholder="Message" maxLength={200} />
-              <button type="submit" className="small-btn">
-                Send
-              </button>
-            </form>
+            />
+            {teamAlive.length > 1 && <p className="muted small">{agreed ? 'You all agree.' : 'Not agreed yet. Murder and recruit choices must match too.'}</p>}
           </>
         )}
+        <TraitorChat ctx={ctx} msg={msg} setMsg={setMsg} send={send} solo={teamAlive.length <= 1} />
         <Progress ctx={ctx} verb="done" />
       </Card>
     );
@@ -332,13 +339,106 @@ function Night({ ctx }: { ctx: Ctx }) {
 
   // Faithful: a similar-looking screen, so nobody stands out by tapping.
   return (
-    <Card className="night-card">
-      <div className="moon">☾</div>
-      <p>Choose someone. Who do you suspect the most?</p>
-      <PlayerPicker ctx={ctx} options={others.map((p) => p.id)} selected={selected} onPick={(target) => ctx.act({ kind: 'night', target })} />
-      <p className="muted small">Your choice is private. Everyone’s suspicions are shown at the end of the game.</p>
-      <Progress ctx={ctx} verb="done" />
+    <>
+      {offerCard}
+      <Card className="night-card">
+        <div className="moon">☾</div>
+        <p>Choose someone. Who do you suspect the most?</p>
+        <PlayerPicker ctx={ctx} options={others.map((p) => p.id)} selected={myPick?.target} onPick={(target) => ctx.act({ kind: 'night', target })} />
+        <p className="muted small">Your choice is private. Everyone’s suspicions are shown at the end of the game.</p>
+        <Progress ctx={ctx} verb="done" />
+      </Card>
+    </>
+  );
+}
+
+function OfferCard({ ctx }: { ctx: Ctx }) {
+  const offer = ctx.view.me?.offer;
+  if (!offer) return null;
+  if (offer.response != null)
+    return (
+      <Card className="offer-card center">
+        {offer.response ? (
+          <p>
+            You are now a <RoleWord role="traitor" />. Your new allies will be revealed when you hold your role.
+          </p>
+        ) : (
+          <p>You refused.{offer.ultimatum ? ' The Traitors will not let you see the morning…' : ''}</p>
+        )}
+      </Card>
+    );
+  return (
+    <Card className="offer-card center">
+      <div className="eyebrow traitor">A secret offer</div>
+      <p>
+        {offer.fromCastle
+          ? 'The castle has chosen you. Become a Traitor, or be murdered tonight.'
+          : offer.ultimatum
+            ? 'The Traitors want you to join them. Accept, or be murdered tonight.'
+            : 'The Traitors want you to join them. If you accept, you play as a Traitor from now on.'}
+      </p>
+      <p className="muted small">Keep your screen hidden. Nobody else knows about this offer.</p>
+      <div className="picker">
+        <button className="pick big-pick" onClick={() => ctx.act({ kind: 'offer', accept: true })}>
+          Accept
+        </button>
+        <button className="pick big-pick" onClick={() => ctx.act({ kind: 'offer', accept: false })}>
+          Refuse
+        </button>
+      </div>
     </Card>
+  );
+}
+
+function TraitorChat({
+  ctx,
+  msg,
+  setMsg,
+  send,
+  solo,
+}: {
+  ctx: Ctx;
+  msg: string;
+  setMsg: (m: string) => void;
+  send: Ctx['send'];
+  solo: boolean;
+}) {
+  const t = ctx.view.traitor;
+  if (!t) return null;
+  const lines = t.chat.slice(-8);
+  if (solo && !lines.length) return null;
+  return (
+    <>
+      <div className="chat">
+        {lines.length === 0 && <div className="muted small">Messages to your fellow Traitors appear here.</div>}
+        {lines.map((m, i) => (
+          <div key={i} className={m.from ? '' : 'muted'}>
+            {m.from ? (
+              <>
+                <strong>{isMe(ctx, m.from) ? 'You' : ctx.name(m.from)}:</strong> {m.text}
+              </>
+            ) : (
+              <em>{m.text}</em>
+            )}
+          </div>
+        ))}
+      </div>
+      {!solo && (
+        <form
+          className="row"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (msg.trim()) send({ action: 'chat', code: ctx.view.code, text: msg });
+            setMsg('');
+          }}
+        >
+          <input value={msg} onChange={(e) => setMsg(e.target.value)} placeholder="Message" maxLength={200} />
+          <button type="submit" className="small-btn">
+            Send
+          </button>
+        </form>
+      )}
+    </>
   );
 }
 

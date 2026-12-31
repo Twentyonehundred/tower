@@ -7,6 +7,7 @@
 // button (revealing their vote, their role, and so on).
 
 import { QUESTIONS } from './questions.ts';
+import { STALE_STEP, stepKey } from './names.ts';
 import type {
   FinalChoice,
   GameState,
@@ -101,7 +102,7 @@ function aroundTheTable(s: GameState, ids: string[], rng: Rng): string[] {
 export function createGame(code: string, now: number, settings?: Partial<Settings>): GameState {
   return {
     code,
-    settings: { traitors: null, endgameAt: null, quick: false, hideEndgameRoles: true, minPlayers: 6, ...settings },
+    settings: { traitors: null, endgameAt: null, quick: false, hideEndgameRoles: true, minPlayers: 6, missions: [...MISSION_TYPES], ...settings },
     players: {},
     order: [],
     phase: { type: 'lobby', id: 0, day: 0, startedAt: now, deadline: null },
@@ -118,6 +119,8 @@ export function createGame(code: string, now: number, settings?: Partial<Setting
     missionSecret: null,
     objective: null,
     objectiveAchieved: null,
+    canRecruit: false,
+    offer: null,
   };
 }
 
@@ -175,6 +178,8 @@ function clearGame(s: GameState) {
   s.missionSecret = null;
   s.objective = null;
   s.objectiveAchieved = null;
+  s.canRecruit = false;
+  s.offer = null;
 }
 
 export function startGame(s: GameState, rng: Rng, now: number): string | null {
@@ -228,7 +233,16 @@ function apply(s: GameState, p: Player, input: Input, rng: Rng, now: number): st
       const t = s.players[input.target];
       if (!t || !t.alive || t.id === p.id) return 'Not a valid choice.';
       if (p.role === 'traitor' && t.role === 'traitor') return "You can't murder a fellow Traitor.";
-      return needAlive() ?? store(s, p, input);
+      if (input.recruit && (p.role !== 'traitor' || !s.canRecruit)) return "You can't recruit tonight.";
+      if (p.role === 'traitor' && s.offer) return 'The offer has already been made.';
+      return needAlive() ?? store(s, p, { kind: 'night', target: input.target, recruit: !!input.recruit && p.role === 'traitor' });
+    }
+
+    case 'offer': {
+      if (ph.type !== 'night' || !s.offer || s.offer.target !== p.id) return 'There is no offer for you.';
+      if (s.offer.response != null) return 'You have already answered.';
+      s.offer.response = !!input.accept;
+      return null;
     }
 
     case 'final':
@@ -292,13 +306,10 @@ function apply(s: GameState, p: Player, input: Input, rng: Rng, now: number): st
 
     // ----- turn-based controls -----
     case 'reveal':
-      return reveal(s, p);
-
     case 'next':
-      return next(s, p, rng, now);
-
     case 'continue':
-      return cont(s, rng, now);
+      if (input.step && input.step !== stepKey(ph)) return STALE_STEP;
+      return input.kind === 'reveal' ? reveal(s, p) : input.kind === 'next' ? next(s, p, rng, now) : cont(s, rng, now);
   }
   return 'Unknown action.';
 }
@@ -416,6 +427,7 @@ export function tick(s: GameState, rng: Rng, now: number): boolean {
     const before = s.phase.id;
     let stepped = false;
     if (s.phase.type === 'mission') stepped = progressMission(s, rng, now);
+    if (s.phase.type === 'night') stepped = progressNight(s, now);
     if (s.phase.id === before && isComplete(s)) {
       advance(s, rng, now);
       stepped = true;
@@ -435,17 +447,39 @@ function isComplete(s: GameState): boolean {
     case 'vote':
     case 'finalVote':
       return allActiveSubmitted(s);
-    case 'night':
-      return allActiveSubmitted(s) && traitorsAgree(s);
+    case 'night': {
+      if (!allActiveSubmitted(s)) return false;
+      if (s.offer) return s.offer.response != null || !present(s.players[s.offer.target]);
+      return traitorsAgree(s) && !agreedPick(s)?.recruit;
+    }
     default:
       return false;
   }
 }
 
 function traitorsAgree(s: GameState): boolean {
-  const present = aliveWithRole(s, 'traitor').filter((t) => t.connected || t.bot);
-  const picks = present.map((t) => (s.inputs[t.id] as { target?: string } | undefined)?.target);
-  return picks.every((x) => x && x === picks[0]);
+  const here = aliveWithRole(s, 'traitor').filter((t) => present(t));
+  const picks = here.map((t) => s.inputs[t.id] as { target?: string; recruit?: boolean } | undefined);
+  return picks.every((x) => x?.target && x.target === picks[0]?.target && !!x.recruit === !!picks[0]?.recruit);
+}
+
+/** The Traitors' shared choice tonight, once they all agree. */
+function agreedPick(s: GameState): { target: string; recruit: boolean } | null {
+  if (!traitorsAgree(s)) return null;
+  const first = aliveWithRole(s, 'traitor').find((t) => present(t));
+  const inp = first && (s.inputs[first.id] as { target?: string; recruit?: boolean } | undefined);
+  return inp?.target ? { target: inp.target, recruit: !!inp.recruit } : null;
+}
+
+/** Night steps that happen automatically: making a recruitment offer once agreed. */
+function progressNight(s: GameState, now: number): boolean {
+  if (s.phase.type !== 'night' || s.offer || !s.canRecruit) return false;
+  const choice = agreedPick(s);
+  if (!choice?.recruit) return false;
+  const traitorsHere = aliveWithRole(s, 'traitor').filter((t) => present(t)).length;
+  s.offer = { target: choice.target, ultimatum: traitorsHere <= 1, fromCastle: false, response: null };
+  s.lastChange = now;
+  return true;
 }
 
 function advance(s: GameState, rng: Rng, now: number) {
@@ -518,21 +552,29 @@ function banish(s: GameState, now: number, id: string) {
 }
 
 function afterBanishment(s: GameState, now: number, rng: Rng) {
+  const ph = s.phase;
   const n = alive(s).length;
   const traitors = aliveWithRole(s, 'traitor').length;
   const faithful = n - traitors;
   if (faithful === 0) return finalReveal(s, rng, now);
   if (s.endgame) {
     if (n <= 2) return finalReveal(s, rng, now);
-    return setPhase(s, now, { type: 'finalVote', day: s.phase.day });
+    return setPhase(s, now, { type: 'finalVote', day: ph.day });
   }
-  // TODO: secretly recruit a replacement Traitor instead of ending.
-  if (traitors === 0) return finalReveal(s, rng, now);
   if (n <= endgameAt(s)) {
     s.endgame = true;
-    return setPhase(s, now, { type: 'finalVote', day: s.phase.day });
+    return setPhase(s, now, { type: 'finalVote', day: ph.day });
   }
-  setPhase(s, now, { type: 'night', day: s.phase.day });
+  const banishedTraitor = ph.type === 'banishReveal' && s.players[ph.playerId].role === 'traitor';
+  s.canRecruit = banishedTraitor && traitors > 0;
+  s.offer = null;
+  setPhase(s, now, { type: 'night', day: ph.day });
+  if (traitors === 0) {
+    // Nobody knows how many Traitors there were, so the game goes on: the castle
+    // secretly offers someone the chance to become the new Traitor.
+    const target = pick(aliveWithRole(s, 'faithful'), rng).id;
+    s.offer = { target, ultimatum: true, fromCastle: true, response: null };
+  }
 }
 
 function endgameAt(s: GameState): number {
@@ -542,8 +584,29 @@ function endgameAt(s: GameState): number {
 // ---------- night and breakfast ----------
 
 function resolveNight(s: GameState, rng: Rng, now: number) {
-  const traitors = aliveWithRole(s, 'traitor');
   const faithful = aliveWithRole(s, 'faithful');
+  for (const f of faithful) {
+    const t = (s.inputs[f.id] as { target?: string } | undefined)?.target;
+    if (t) s.suspicions.push({ day: s.phase.day, voter: f.id, target: t });
+  }
+
+  const offer = s.offer;
+  s.offer = null;
+  s.canRecruit = false;
+  if (offer) {
+    const target = s.players[offer.target];
+    let murdered: string | null = null;
+    if (offer.response) {
+      target.role = 'traitor';
+      s.traitorChat.push({ from: '', text: `${target.name} has joined the Traitors.`, at: now });
+    } else {
+      s.traitorChat.push({ from: '', text: `${target.name} refused the offer${offer.ultimatum ? ' and paid the price' : ''}.`, at: now });
+      if (offer.ultimatum) murdered = target.id; // refusing an ultimatum is fatal, Shield or not
+    }
+    return toBreakfast(s, rng, now, murdered);
+  }
+
+  const traitors = aliveWithRole(s, 'traitor');
   const picks = traitors
     .map((t) => (s.inputs[t.id] as { target?: string } | undefined)?.target)
     .filter((x): x is string => !!x && s.players[x]?.alive && s.players[x].role === 'faithful');
@@ -552,18 +615,15 @@ function resolveNight(s: GameState, rng: Rng, now: number) {
   if (picks.length) target = pick(picks, rng);
   else if (faithful.length) target = pick(faithful, rng).id;
 
-  for (const f of faithful) {
-    const t = (s.inputs[f.id] as { target?: string } | undefined)?.target;
-    if (t) s.suspicions.push({ day: s.phase.day, voter: f.id, target: t });
-  }
+  toBreakfast(s, rng, now, target && !s.players[target].shield ? target : null);
+}
 
-  let murdered: string | null = null;
-  if (target && !s.players[target].shield) {
-    murdered = target;
-    const p = s.players[target];
+function toBreakfast(s: GameState, rng: Rng, now: number, murdered: string | null) {
+  if (murdered) {
+    const p = s.players[murdered];
     p.alive = false;
     p.out = { how: 'murdered', day: s.phase.day };
-    s.log.push({ day: s.phase.day + 1, kind: 'murdered', player: target });
+    s.log.push({ day: s.phase.day + 1, kind: 'murdered', player: murdered });
   } else {
     s.log.push({ day: s.phase.day + 1, kind: 'noMurder' });
   }
@@ -616,9 +676,12 @@ const OBJECTIVES: Record<MissionType, Objective[]> = {
 };
 
 function briefMission(s: GameState, rng: Rng, now: number, day: number) {
+  const enabled = MISSION_TYPES.filter((m) => (s.settings.missions ?? MISSION_TYPES).includes(m));
+  const pool = enabled.length ? enabled : MISSION_TYPES;
+  s.missionDeck = s.missionDeck.filter((m) => pool.includes(m));
   if (!s.missionDeck.length) {
-    let deck = shuffle(MISSION_TYPES, rng);
-    if (deck[0] === s.lastMission) deck = [...deck.slice(1), deck[0]];
+    let deck = shuffle(pool, rng);
+    if (deck.length > 1 && deck[0] === s.lastMission) deck = [...deck.slice(1), deck[0]];
     s.missionDeck = deck;
   }
   const mission = s.missionDeck.shift()!;
@@ -864,6 +927,13 @@ export function viewFor(s: GameState, playerId: string | null): View {
     if (ph.type === 'mission' && ph.mission.type === 'quiz' && secret?.type === 'quiz') {
       view.traitor.quizAnswer = secret.questions[ph.mission.index].answer;
     }
+    if (ph.type === 'night') {
+      view.traitor.canRecruit = s.canRecruit;
+      if (s.offer && !s.offer.fromCastle) view.traitor.offer = { target: s.offer.target, ultimatum: s.offer.ultimatum, response: s.offer.response };
+    }
+  }
+  if (me && view.me && ph.type === 'night' && s.offer?.target === me.id) {
+    view.me.offer = { ultimatum: s.offer.ultimatum, fromCastle: s.offer.fromCastle, response: s.offer.response };
   }
   if (over) view.suspicions = s.suspicions;
   return view;
@@ -989,17 +1059,23 @@ function botInput(s: GameState, bot: Player, rng: Rng, now: number): Input | nul
       return c.length ? { kind: 'vote', target: pick(c, rng) } : null;
     }
     case 'night': {
+      if (s.offer?.target === bot.id && s.offer.response == null) {
+        return { kind: 'offer', accept: rng() < (s.offer.ultimatum ? 0.8 : 0.6) };
+      }
       if (traitor) {
+        if (s.offer) return null;
         // Go along with a fellow Traitor's pick if there is one.
         const existing = aliveWithRole(s, 'traitor')
           .filter((t) => t.id !== bot.id)
           .map((t) => s.inputs[t.id])
-          .find((x): x is { kind: 'night'; target: string } => x?.kind === 'night');
-        const mine = s.inputs[bot.id] as { target?: string } | undefined;
-        if (existing && mine?.target !== existing.target) return { kind: 'night', target: existing.target };
+          .find((x): x is { kind: 'night'; target: string; recruit?: boolean } => x?.kind === 'night');
+        const mine = s.inputs[bot.id] as { target?: string; recruit?: boolean } | undefined;
+        if (existing && (mine?.target !== existing.target || !!mine?.recruit !== !!existing.recruit))
+          return { kind: 'night', target: existing.target, recruit: existing.recruit };
         if (has) return null;
         const targets = others.filter((p) => p.role !== 'traitor');
-        return targets.length ? { kind: 'night', target: pick(targets, rng).id } : null;
+        const recruit = s.canRecruit && hashStr(bot.id + ph.id) % 3 === 0;
+        return targets.length ? { kind: 'night', target: pick(targets, rng).id, recruit } : null;
       }
       return has || !others.length ? null : { kind: 'night', target: pick(others, rng).id };
     }

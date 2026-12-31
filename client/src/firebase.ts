@@ -33,15 +33,27 @@ export async function signIn(): Promise<User> {
 }
 
 export async function call(req: GameRequest): Promise<GameResponse> {
-  try {
-    const user = await signIn();
-    const res = await fetch('/api/game', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', authorization: `Bearer ${await user.getIdToken()}` },
-      body: JSON.stringify(req),
-    });
-    return (await res.json()) as GameResponse;
-  } catch {
-    return { ok: false, error: 'Could not reach the game server.' };
+  // Retry once on a network failure (phones on patchy Wi-Fi), but only for
+  // actions that are harmless to repeat. "Next person" or a Vault attempt sent
+  // twice would skip someone or waste a try.
+  const safe =
+    req.action === 'tick' ||
+    req.action === 'join' ||
+    req.action === 'settings' ||
+    (req.action === 'act' && ['ready', 'vote', 'night', 'final', 'envelope', 'answer', 'hold', 'offer'].includes(req.input.kind));
+  for (let attempt = 0; attempt < (safe ? 2 : 1); attempt++) {
+    try {
+      const user = await signIn();
+      const res = await fetch('/api/game', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${await user.getIdToken()}` },
+        body: JSON.stringify(req),
+      });
+      if (res.status >= 500 && attempt === 0) throw new Error(`HTTP ${res.status}`);
+      return (await res.json()) as GameResponse;
+    } catch {
+      if (attempt === 0) await new Promise((r) => setTimeout(r, 800));
+    }
   }
+  return { ok: false, error: 'Could not reach the game. Check your connection.' };
 }
