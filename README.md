@@ -36,7 +36,8 @@ npm test
 ## Testing as several people
 - **Same browser, several tabs:** add `&seat=2`, `&seat=3`, … to the URL. Each seat is a
   separate player. The lobby's *Settings & testing* section has a link that opens the next seat.
-- **Bots:** *Settings & testing → Add a bot player*. Bots make random moves. Combined with
+- **Test table:** open `/?grid=6` (up to 12) to create a quick-timer game and see that many players side by side in one window, each one clickable. The lobby also links to it.
+- **Bots:** *+ Add a bot* or *Fill to 8 with bots* in the lobby. Bots make random moves. Combined with
   *Quick timers* and a lower *Minimum players*, you can play a whole game alone in a minute or two.
 - Incognito windows and phones also work as separate players.
 

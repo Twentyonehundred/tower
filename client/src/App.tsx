@@ -23,6 +23,13 @@ function seatLink(code: string, n: number) {
   return `${location.origin}${location.pathname}?room=${code}&seat=${n}`;
 }
 
+const params = new URLSearchParams(location.search);
+/** `?grid=6`: test table showing several players side by side. */
+const gridSize = Math.min(12, Math.max(0, Number(params.get('grid') ?? 0)));
+/** `?autojoin=Name`: join the room automatically (used by the test table). */
+const autojoin = params.get('autojoin');
+const embedded = params.has('embed');
+
 // ---------- shared context passed to screens ----------
 
 interface Ctx {
@@ -47,6 +54,14 @@ export function App() {
     if (configured) signIn().then((u) => setUid(u.uid), (e) => setError(String(e)));
   }, []);
 
+  // Test table seats join themselves.
+  const joinedOnce = useState({ done: false })[0];
+  useEffect(() => {
+    if (!autojoin || !view || view.me || view.phase.type !== 'lobby' || joinedOnce.done) return;
+    joinedOnce.done = true;
+    call({ action: 'join', code: view.code, name: autojoin }).then((r) => !r.ok && setError(r.error));
+  }, [view, joinedOnce]);
+
   useEffect(() => {
     if (!error) return;
     const t = setTimeout(() => setError(null), 4000);
@@ -54,6 +69,7 @@ export function App() {
   }, [error]);
 
   if (!configured) return <Setup />;
+  if (gridSize) return <TestTable n={gridSize} />;
 
   const send = async (req: GameRequest) => {
     const res = await call(req);
@@ -89,8 +105,8 @@ export function App() {
   }
 
   return (
-    <div className="app">
-      {seat && <div className="seat-badge">seat {seat}</div>}
+    <div className={`app ${embedded ? 'embedded' : ''}`}>
+      {seat && !embedded && <div className="seat-badge">seat {seat}</div>}
       {body}
       {error && (
         <div className="toast" onClick={() => setError(null)}>
@@ -305,6 +321,20 @@ function Lobby({ ctx, onLeave }: { ctx: Ctx; onLeave: () => void }) {
           ))}
         </ul>
         {view.me && (
+          <div className="row">
+            <button className="secondary" onClick={() => send({ action: 'addBot', code })}>
+              + Add a bot
+            </button>
+            <button
+              className="secondary"
+              disabled={n >= 8}
+              onClick={() => send({ action: 'addBot', code, count: 8 - n })}
+            >
+              Fill to 8 with bots
+            </button>
+          </div>
+        )}
+        {view.me && (
           <button disabled={n < s.minPlayers} onClick={() => send({ action: 'start', code })}>
             {n < s.minPlayers ? `Need ${s.minPlayers - n} more` : 'Start the game'}
           </button>
@@ -361,9 +391,9 @@ function Lobby({ ctx, onLeave }: { ctx: Ctx; onLeave: () => void }) {
               ))}
             </select>
           </label>
-          <button className="secondary" onClick={() => send({ action: 'addBot', code })}>
-            Add a bot player
-          </button>
+          <a className="button secondary" href={`${location.pathname}?grid=6&room=${code}`} target="_blank" rel="noreferrer">
+            Open a test table (several players in one window)
+          </a>
           <a className="button secondary" href={seatLink(code, nextSeat)} target="_blank" rel="noreferrer">
             Open another player in a new tab (seat {nextSeat})
           </a>
@@ -809,6 +839,61 @@ function Players({ ctx }: { ctx: Ctx }) {
           </li>
         ))}
       </ul>
+    </div>
+  );
+}
+
+// ---------- test table: several players in one window ----------
+
+function TestTable({ n }: { n: number }) {
+  const [code, setCode] = useState<string | null>(() => params.get('room')?.toUpperCase() ?? null);
+  const [error, setError] = useState<string | null>(null);
+
+  const create = async () => {
+    const res = await call({ action: 'create', name: 'Player 1' });
+    if (!res.ok) return setError(res.error);
+    // Test games default to quick timers.
+    await call({ action: 'settings', code: res.code, patch: { quick: true } });
+    setCode(res.code);
+    history.replaceState(null, '', `${location.pathname}?grid=${n}&room=${res.code}`);
+  };
+
+  if (!code)
+    return (
+      <div className="app">
+        <h1>Test table</h1>
+        <div className="card">
+          <p>Creates a test game with quick timers and shows {n} players side by side. You play all of them.</p>
+          <p className="muted small">Change the number of players with ?grid=… in the address (up to 12).</p>
+          <button onClick={create}>Create test game</button>
+          <a className="button secondary" href={location.pathname}>
+            Back
+          </a>
+          {error && <p className="traitor">{error}</p>}
+        </div>
+      </div>
+    );
+
+  // Seat 1 uses this browser's normal identity (it created the game when
+  // created here); the others are separate test seats that join themselves.
+  const src = (i: number) =>
+    i === 1 && !params.get('room')
+      ? `${location.pathname}?room=${code}&embed`
+      : `${location.pathname}?room=${code}&seat=t${i}&autojoin=Player%20${i}&embed`;
+
+  return (
+    <div className="grid-page">
+      <div className="grid-bar">
+        Test table · room <strong>{code}</strong> · add bots from any seat to reach more players
+      </div>
+      <div className="grid">
+        {Array.from({ length: n }, (_, k) => k + 1).map((i) => (
+          <div key={i} className="grid-cell">
+            <div className="grid-label">Player {i}</div>
+            <iframe src={src(i)} title={`Player ${i}`} />
+          </div>
+        ))}
+      </div>
     </div>
   );
 }

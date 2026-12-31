@@ -36,7 +36,7 @@ export type GameRequest =
   | { action: 'create'; name: string }
   | { action: 'join'; code: string; name: string }
   | { action: 'remove'; code: string; playerId: string }
-  | { action: 'addBot'; code: string }
+  | { action: 'addBot'; code: string; count?: number }
   | { action: 'settings'; code: string; patch: Partial<Settings> }
   | { action: 'start'; code: string }
   | { action: 'act'; code: string; input: Input }
@@ -124,9 +124,12 @@ export async function handle(
         error = removePlayer(s, req.playerId);
         break;
       case 'addBot': {
-        const used = new Set(s.order.map((id) => s.players[id].name));
-        const name = BOT_NAMES.find((n) => !used.has(n)) ?? `Bot ${s.order.length + 1}`;
-        error = addPlayer(s, { id: 'bot-' + randomId(rng), name, token: '', bot: true }, t);
+        const count = Math.max(1, Math.min(16, Math.floor(Number(req.count ?? 1)) || 1));
+        for (let i = 0; i < count && !error; i++) {
+          const used = new Set(s.order.map((id) => s.players[id].name));
+          const name = BOT_NAMES.find((n) => !used.has(n)) ?? `Bot ${s.order.length + 1}`;
+          error = addPlayer(s, { id: 'bot-' + randomId(rng), name, token: '', bot: true }, t);
+        }
         break;
       }
       case 'settings':

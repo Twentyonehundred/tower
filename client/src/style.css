@@ -45,3 +45,10 @@ button:disabled { opacity: 0.45; cursor: default; }
 @keyframes fade { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
 hr { border: 0; border-top: 1px solid #333; width: 100%; }
 details summary { cursor: pointer; }
+.app.embedded { padding: 8px 10px 40px; font-size: 14px; }
+.grid-page { padding: 8px; }
+.grid-bar { padding: 4px 4px 8px; color: #bbb; }
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 8px; }
+.grid-cell { background: #000; border: 1px solid #333; border-radius: 10px; overflow: hidden; display: flex; flex-direction: column; }
+.grid-label { padding: 4px 8px; font-size: 0.8rem; background: #222; color: #ccc; }
+.grid-cell iframe { border: 0; width: 100%; height: 640px; background: #111; }
