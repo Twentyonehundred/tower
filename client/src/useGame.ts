@@ -34,7 +34,9 @@ export function useRoom(code: string | null, uid: string | null): { view: View |
   useEffect(() => {
     setPub(null);
     setStatus('loading');
-    if (!code) return;
+    // Wait for sign-in: the rules only let signed-in users read rooms, and a
+    // refused read would otherwise look like "room doesn't exist".
+    if (!code || !uid) return;
     return onValue(
       ref(db, `rooms/${code}/public`),
       (s) => {
@@ -43,7 +45,7 @@ export function useRoom(code: string | null, uid: string | null): { view: View |
       },
       () => setStatus('missing'),
     );
-  }, [code]);
+  }, [code, uid]);
 
   useEffect(() => {
     setMine(null);
