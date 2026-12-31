@@ -15,6 +15,7 @@ export default async (req: Request): Promise<Response> => {
     return json(await handle(body, uid, firebaseStore()));
   } catch (e) {
     console.error(e);
-    return json({ ok: false, error: 'Server error.' }, 500);
+    const detail = e instanceof Error ? e.message : String(e);
+    return json({ ok: false, error: 'Server error. Try again.', detail: detail.slice(0, 200) }, 500);
   }
 };
