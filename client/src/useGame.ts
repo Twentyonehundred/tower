@@ -1,0 +1,104 @@
+import { useEffect, useRef, useState } from 'react';
+import { onDisconnect, onValue, ref, set } from 'firebase/database';
+import { call, db } from './firebase.ts';
+import type { View } from '../../shared/types.ts';
+
+/** Server time offset, so countdowns agree across phones. */
+export function useServerOffset(): number {
+  const [offset, setOffset] = useState(0);
+  useEffect(() => onValue(ref(db, '.info/serverTimeOffset'), (s) => setOffset(s.val() ?? 0)), []);
+  return offset;
+}
+
+/** Re-render regularly and return the current server time. */
+export function useNow(offset: number, everyMs = 250): number {
+  const [now, setNow] = useState(() => Date.now() + offset);
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now() + offset), everyMs);
+    return () => clearInterval(t);
+  }, [offset, everyMs]);
+  return Date.now() + offset;
+}
+
+export type RoomStatus = 'loading' | 'missing' | 'ready';
+
+/**
+ * Subscribe to a room. Returns this player's private view if they're in the game,
+ * otherwise the public (spectator) view.
+ */
+export function useRoom(code: string | null, uid: string | null): { view: View | null; status: RoomStatus } {
+  const [mine, setMine] = useState<View | null>(null);
+  const [pub, setPub] = useState<View | null>(null);
+  const [status, setStatus] = useState<RoomStatus>('loading');
+
+  useEffect(() => {
+    setPub(null);
+    setStatus('loading');
+    if (!code) return;
+    return onValue(
+      ref(db, `rooms/${code}/public`),
+      (s) => {
+        setPub(s.exists() ? JSON.parse(s.val()) : null);
+        setStatus(s.exists() ? 'ready' : 'missing');
+      },
+      () => setStatus('missing'),
+    );
+  }, [code]);
+
+  useEffect(() => {
+    setMine(null);
+    if (!code || !uid) return;
+    return onValue(ref(db, `rooms/${code}/views/${uid}`), (s) => setMine(s.exists() ? JSON.parse(s.val()) : null));
+  }, [code, uid]);
+
+  // Use my view unless the public one is newer (e.g. I was just removed from the lobby).
+  const view = mine && (!pub || mine.phase.id >= pub.phase.id) ? mine : pub;
+  return { view, status };
+}
+
+/** Mark this player as connected while the page is open. */
+export function usePresence(code: string | null, uid: string | null, joined: boolean) {
+  useEffect(() => {
+    if (!code || !uid || !joined) return;
+    const me = ref(db, `presence/${code}/${uid}`);
+    const off = onValue(ref(db, '.info/connected'), (s) => {
+      if (s.val() !== true) return;
+      onDisconnect(me).set(false).then(() => set(me, true));
+    });
+    return () => {
+      off();
+      set(me, false).catch(() => {});
+    };
+  }, [code, uid, joined]);
+}
+
+/**
+ * Nothing runs on a server between requests, so phones nudge the game along:
+ * any phone calls `tick` once a timer has run out, and one phone (the first
+ * connected person) also ticks regularly while bots are waiting to move.
+ */
+export function useTicker(view: View | null, offset: number) {
+  const last = useRef(0);
+  const viewRef = useRef(view);
+  viewRef.current = view;
+
+  useEffect(() => {
+    const t = setInterval(() => {
+      const v = viewRef.current;
+      if (!v || v.phase.type === 'lobby' || v.phase.type === 'over') return;
+      const now = Date.now() + offset;
+      const overdue = v.phase.deadline != null && now > v.phase.deadline + 200;
+      const leader = v.players.find((p) => !p.bot && p.connected);
+      const botsWaiting =
+        !!v.me &&
+        leader?.id === v.me.id &&
+        v.players.some((p) => p.bot && p.alive && !v.submitted.includes(p.id));
+      const gap = Date.now() - last.current;
+      if ((overdue && gap > 1500) || (botsWaiting && gap > 1500)) {
+        last.current = Date.now();
+        call({ action: 'tick', code: v.code });
+      }
+    }, 400);
+    return () => clearInterval(t);
+  }, [offset]);
+}

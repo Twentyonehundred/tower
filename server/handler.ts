@@ -1,0 +1,172 @@
+// Handles one request from a phone: loads the room, applies the action with the
+// engine, then writes back the full state plus a separate view for each player.
+// Storage is behind the Store interface so this can be tested without Firebase.
+
+import {
+  act,
+  addPlayer,
+  applyPresence,
+  createGame,
+  removePlayer,
+  resetToLobby,
+  runBots,
+  startGame,
+  tick,
+  traitorChat,
+  updateSettings,
+  viewFor,
+} from '../shared/engine.ts';
+import type { GameState, Input, Settings } from '../shared/types.ts';
+
+/** What's stored at rooms/{code}. Everything is JSON strings so Firebase doesn't drop nulls/empty arrays. */
+export interface Room {
+  state: string;
+  public: string;
+  views: Record<string, string>;
+  updatedAt: number;
+}
+
+export interface Store {
+  /** Atomically read-modify-write rooms/{code}. `fn` may run more than once. */
+  transact(code: string, fn: (room: Room | null) => Room | null): Promise<void>;
+  presence(code: string): Promise<Record<string, boolean>>;
+}
+
+export type GameRequest =
+  | { action: 'create'; name: string }
+  | { action: 'join'; code: string; name: string }
+  | { action: 'remove'; code: string; playerId: string }
+  | { action: 'addBot'; code: string }
+  | { action: 'settings'; code: string; patch: Partial<Settings> }
+  | { action: 'start'; code: string }
+  | { action: 'act'; code: string; input: Input }
+  | { action: 'chat'; code: string; text: string }
+  | { action: 'tick'; code: string }
+  | { action: 'reset'; code: string };
+
+export type GameResponse = { ok: true; code: string } | { ok: false; error: string };
+
+const CODE_LETTERS = 'ABCDEFGHJKLMNPQRSTUVWXYZ'; // no I or O
+const BOT_NAMES = ['Ada', 'Basil', 'Clara', 'Dev', 'Edie', 'Felix', 'Greta', 'Hugo', 'Ivy', 'Jules', 'Kit', 'Lena', 'Milo', 'Nell', 'Otto', 'Pia'];
+
+function randomCode(rng: () => number) {
+  return Array.from({ length: 4 }, () => CODE_LETTERS[Math.floor(rng() * CODE_LETTERS.length)]).join('');
+}
+
+function randomId(rng: () => number) {
+  return Array.from({ length: 16 }, () => Math.floor(rng() * 36).toString(36)).join('');
+}
+
+function serialize(s: GameState, now: number): Room {
+  const views: Record<string, string> = {};
+  for (const id of s.order) if (!s.players[id].bot) views[id] = JSON.stringify(viewFor(s, id));
+  return { state: JSON.stringify(s), public: JSON.stringify(viewFor(s, null)), views, updatedAt: now };
+}
+
+export async function handle(
+  req: GameRequest,
+  uid: string,
+  store: Store,
+  now: () => number = Date.now,
+  rng: () => number = Math.random,
+): Promise<GameResponse> {
+  if (!req || typeof req !== 'object' || typeof req.action !== 'string') return { ok: false, error: 'Bad request.' };
+
+  if (req.action === 'create') {
+    for (let attempt = 0; attempt < 8; attempt++) {
+      const code = randomCode(rng);
+      let error: string | null = null;
+      let taken = false;
+      await store.transact(code, (room) => {
+        if (room) {
+          taken = true;
+          return room;
+        }
+        taken = false;
+        const t = now();
+        const s = createGame(code, t);
+        error = addPlayer(s, { id: uid, name: req.name ?? '', token: '' }, t);
+        return error ? null : serialize(s, t);
+      });
+      if (error) return { ok: false, error };
+      if (!taken) return { ok: true, code };
+    }
+    return { ok: false, error: 'Could not create a room, try again.' };
+  }
+
+  const code = String((req as { code?: string }).code ?? '').toUpperCase();
+  if (!/^[A-Z]{4}$/.test(code)) return { ok: false, error: 'Room codes are 4 letters.' };
+  const presence = await store.presence(code);
+
+  let error: string | null = null;
+  await store.transact(code, (room) => {
+    error = null;
+    if (!room) {
+      error = 'Room not found.';
+      return null; // if the room does exist, Firebase retries with real data
+    }
+    const t = now();
+    const s: GameState = JSON.parse(room.state);
+    applyPresence(s, presence);
+    const member = !!s.players[uid];
+    const needsMember = req.action !== 'join' && req.action !== 'tick';
+    if (needsMember && !member) {
+      error = 'You are not in this game.';
+      return room;
+    }
+
+    switch (req.action) {
+      case 'join':
+        if (member) break; // already in (e.g. refreshed the page)
+        error = addPlayer(s, { id: uid, name: req.name ?? '', token: '' }, t);
+        break;
+      case 'remove':
+        error = removePlayer(s, req.playerId);
+        break;
+      case 'addBot': {
+        const used = new Set(s.order.map((id) => s.players[id].name));
+        const name = BOT_NAMES.find((n) => !used.has(n)) ?? `Bot ${s.order.length + 1}`;
+        error = addPlayer(s, { id: 'bot-' + randomId(rng), name, token: '', bot: true }, t);
+        break;
+      }
+      case 'settings':
+        error = updateSettings(s, sanitizeSettings(req.patch));
+        break;
+      case 'start':
+        error = startGame(s, rng, t);
+        break;
+      case 'act':
+        error = act(s, uid, req.input, rng, t);
+        break;
+      case 'chat':
+        error = traitorChat(s, uid, String(req.text ?? ''), t);
+        break;
+      case 'reset':
+        if (s.phase.type !== 'over' && s.phase.type !== 'lobby') error = 'The game is still going.';
+        else resetToLobby(s, t);
+        break;
+      case 'tick':
+        break;
+      default:
+        error = 'Unknown action.';
+    }
+    runBots(s, rng, t);
+    tick(s, rng, t);
+    return serialize(s, t);
+  });
+
+  return error ? { ok: false, error } : { ok: true, code };
+}
+
+function sanitizeSettings(patch: Partial<Settings> | undefined): Partial<Settings> {
+  const out: Partial<Settings> = {};
+  if (!patch) return out;
+  const n = (v: unknown, lo: number, hi: number) =>
+    v === null ? null : typeof v === 'number' && Number.isInteger(v) && v >= lo && v <= hi ? v : undefined;
+  if ('traitors' in patch && n(patch.traitors, 1, 5) !== undefined) out.traitors = n(patch.traitors, 1, 5)!;
+  if ('endgameAt' in patch && n(patch.endgameAt, 2, 6) !== undefined) out.endgameAt = n(patch.endgameAt, 2, 6)!;
+  if (typeof patch.quick === 'boolean') out.quick = patch.quick;
+  if (typeof patch.hideEndgameRoles === 'boolean') out.hideEndgameRoles = patch.hideEndgameRoles;
+  if (typeof patch.minPlayers === 'number' && [3, 4, 5, 6].includes(patch.minPlayers)) out.minPlayers = patch.minPlayers;
+  return out;
+}

@@ -1,0 +1,20 @@
+{
+  "rules": {
+    "rooms": {
+      "$code": {
+        "public": { ".read": "auth != null" },
+        "views": {
+          "$uid": { ".read": "auth != null && auth.uid === $uid" }
+        }
+      }
+    },
+    "presence": {
+      "$code": {
+        "$uid": {
+          ".write": "auth != null && auth.uid === $uid",
+          ".validate": "newData.isBoolean()"
+        }
+      }
+    }
+  }
+}

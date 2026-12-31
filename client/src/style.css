@@ -1,0 +1,47 @@
+/* Deliberately plain; visuals come later. */
+* { box-sizing: border-box; }
+html, body { margin: 0; background: #111; color: #eee; font: 16px/1.4 system-ui, -apple-system, sans-serif; }
+.app { max-width: 520px; margin: 0 auto; padding: 16px 16px 80px; }
+h1 { margin: 8px 0 16px; }
+h2 { margin: 0; font-size: 1.3rem; }
+h3 { margin: 0 0 8px; font-size: 1rem; }
+.card { background: #1c1c1c; border: 1px solid #2c2c2c; border-radius: 12px; padding: 14px; margin: 12px 0; display: flex; flex-direction: column; gap: 10px; }
+.center { align-items: center; text-align: center; }
+.muted { color: #999; }
+.small { font-size: 0.85rem; }
+label { display: flex; flex-direction: column; gap: 4px; }
+label.row, .row { flex-direction: row; align-items: center; justify-content: space-between; gap: 8px; }
+input, select { font: inherit; padding: 10px; border-radius: 8px; border: 1px solid #444; background: #000; color: #eee; }
+.row input:not([type=checkbox]) { flex: 1; }
+.code-input { text-transform: uppercase; letter-spacing: 0.3em; font-size: 1.4rem; text-align: center; }
+button, .button { font: inherit; padding: 12px; border-radius: 10px; border: 0; background: #7a1f1f; color: #fff; cursor: pointer; text-align: center; text-decoration: none; display: block; width: 100%; }
+button:disabled { opacity: 0.45; cursor: default; }
+.secondary { background: #333; }
+.small-btn { width: auto; padding: 6px 10px; background: #333; }
+.list { list-style: none; padding: 0; margin: 0; }
+.list li { display: flex; justify-content: space-between; align-items: center; padding: 6px 0; border-bottom: 1px solid #262626; gap: 8px; }
+.list li.out { opacity: 0.45; text-decoration: line-through; }
+.header { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.header-right { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
+.timer { font-variant-numeric: tabular-nums; font-size: 1.4rem; font-weight: 600; }
+.role-chip { width: auto; padding: 6px 10px; font-size: 0.85rem; background: #2a2a2a; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.reveal-box { min-height: 160px; background: #2a2a2a; display: flex; flex-direction: column; justify-content: center; gap: 8px; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; touch-action: none; }
+.big { font-size: 1.8rem; font-weight: 800; letter-spacing: 0.05em; }
+.traitor { color: #ff5a5a; }
+.faithful { color: #7fc8ff; }
+.reveal-box.traitor, .role-chip.traitor { background: #4a1212; color: #fff; }
+.reveal-box.faithful, .role-chip.faithful { background: #12304a; color: #fff; }
+.picker { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.pick { background: #2a2a2a; }
+.pick.selected { background: #7a1f1f; outline: 2px solid #ff8a8a; }
+.tally { display: flex; flex-wrap: wrap; gap: 10px; color: #ccc; }
+.result { font-weight: 600; font-size: 1.1rem; }
+.banner { background: #332a12; border-radius: 8px; padding: 10px; margin: 10px 0; }
+.chat { background: #111; border-radius: 8px; padding: 8px; min-height: 40px; font-size: 0.9rem; }
+.qr { width: 220px; height: 220px; border-radius: 8px; background: #fff; }
+.toast { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); background: #b33; color: #fff; padding: 12px 16px; border-radius: 10px; max-width: 90vw; }
+.seat-badge { position: fixed; top: 6px; right: 8px; font-size: 0.75rem; background: #333; padding: 2px 8px; border-radius: 6px; }
+.fade-in { animation: fade 0.5s ease; }
+@keyframes fade { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+hr { border: 0; border-top: 1px solid #333; width: 100%; }
+details summary { cursor: pointer; }
