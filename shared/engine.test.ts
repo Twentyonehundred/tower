@@ -436,3 +436,18 @@ describe('presence', () => {
     expect(s.players.p1.connected).toBe(false);
   });
 });
+
+describe('history', () => {
+  it('records every Round Table and mission, shown only once the game is over', () => {
+    const { s } = botGame(9, 4);
+    expect(s.phase.type).toBe('over');
+    const v = viewFor(s, null);
+    expect(v.history?.some((h) => h.kind === 'vote' && h.votes!.length > 0)).toBe(true);
+    expect(v.history?.some((h) => h.kind === 'mission')).toBe(true);
+    const missions = s.history.filter((h) => h.kind === 'mission').length;
+    expect(missions).toBeGreaterThanOrEqual(1);
+    // Not visible mid-game.
+    const { s: early } = humanGame(6, 1);
+    expect(viewFor(early, 'p0').history).toBeUndefined();
+  });
+});

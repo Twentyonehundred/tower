@@ -121,6 +121,7 @@ export function createGame(code: string, now: number, settings?: Partial<Setting
     objectiveAchieved: null,
     canRecruit: false,
     offer: null,
+    history: [],
   };
 }
 
@@ -180,6 +181,7 @@ function clearGame(s: GameState) {
   s.objectiveAchieved = null;
   s.canRecruit = false;
   s.offer = null;
+  s.history = [];
 }
 
 export function startGame(s: GameState, rng: Rng, now: number): string | null {
@@ -526,6 +528,7 @@ function resolveVote(s: GameState, rng: Rng, now: number, candidates: string[], 
     banished = pick(tied, rng);
     randomPick = true;
   }
+  s.history.push({ day: s.phase.day, kind: 'vote', votes, banished, runoff });
   setPhase(s, now, {
     type: 'voteReveal',
     day: s.phase.day,
@@ -856,6 +859,15 @@ function finishMission(s: GameState, rng: Rng, now: number, success: boolean, su
       break;
   }
   s.objectiveAchieved = s.objective ? achieved : null;
+  s.history.push({
+    day: ph.day,
+    kind: 'mission',
+    mission: m.type,
+    success,
+    summary,
+    objective: s.objective?.text ?? null,
+    objectiveAchieved: s.objectiveAchieved,
+  });
   const shieldGiven = success && !achieved;
   if (shieldGiven) pick(alive(s), rng).shield = true;
   setPhase(s, now, { type: 'missionResult', day: ph.day, mission: m.type, success, shieldGiven, summary });
@@ -935,7 +947,10 @@ export function viewFor(s: GameState, playerId: string | null): View {
   if (me && view.me && ph.type === 'night' && s.offer?.target === me.id) {
     view.me.offer = { ultimatum: s.offer.ultimatum, fromCastle: s.offer.fromCastle, response: s.offer.response };
   }
-  if (over) view.suspicions = s.suspicions;
+  if (over) {
+    view.suspicions = s.suspicions;
+    view.history = s.history;
+  }
   return view;
 }
 

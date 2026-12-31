@@ -123,7 +123,7 @@ export function App() {
   }
 
   return (
-    <div className={`app ${embedded ? 'embedded' : ''} phase-${view?.phase.type ?? 'home'}`}>
+    <div className={`app ${embedded ? 'embedded' : ''} ${view && !view.me && view.phase.type !== 'lobby' ? 'spectator' : ''} phase-${view?.phase.type ?? 'home'}`}>
       {seat && !embedded && <div className="seat-badge">seat {seat}</div>}
       {!online && <div className="offline">Connection lost. Reconnecting…</div>}
       {body}

@@ -175,6 +175,21 @@ export interface Suspicion {
   target: string;
 }
 
+export interface HistoryEntry {
+  day: number;
+  kind: 'vote' | 'mission';
+  /** vote rounds */
+  votes?: Vote[];
+  banished?: string | null;
+  runoff?: boolean;
+  /** missions */
+  mission?: MissionType;
+  success?: boolean;
+  summary?: string;
+  objective?: string | null;
+  objectiveAchieved?: boolean | null;
+}
+
 export interface GameState {
   code: string;
   settings: Settings;
@@ -198,6 +213,8 @@ export interface GameState {
   objectiveAchieved: boolean | null;
   /** the Traitors may recruit tonight instead of murdering (a Traitor was just banished) */
   canRecruit: boolean;
+  /** what happened, for the end-of-game summary */
+  history: HistoryEntry[];
   /** a secret offer to become a Traitor, made tonight */
   offer: null | { target: string; ultimatum: boolean; fromCastle: boolean; response: boolean | null };
 }
@@ -248,4 +265,5 @@ export interface View {
   };
   /** only present when the game is over */
   suspicions?: Suspicion[];
+  history?: HistoryEntry[];
 }

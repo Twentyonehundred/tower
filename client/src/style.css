@@ -234,3 +234,14 @@ details[open] summary::after { content: ' ▴'; }
 .how h4 { font-family: var(--serif); margin: 4px 0 0; color: var(--gold); font-weight: 600; }
 .how ol { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 6px; }
 .how p, .how li { font-size: 0.95rem; color: #ddd3c4; }
+
+/* ---------- history ---------- */
+.history-item { display: flex; flex-direction: column; gap: 4px; padding: 10px 0; border-top: 1px solid #ffffff0d; }
+.list.compact li { padding: 4px 2px; font-size: 0.92rem; }
+
+/* ---------- spectator / big screen ---------- */
+@media (min-width: 900px) {
+  .app.spectator { max-width: 760px; font-size: 20px; }
+  .app.spectator .spotlight-name { font-size: 3.4rem; }
+  .app.spectator .role-word.big { font-size: 3.4rem; }
+}

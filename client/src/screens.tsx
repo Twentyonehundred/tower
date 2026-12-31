@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { MissionBriefing, MissionPlay, MissionResult } from './missions.tsx';
+import { MISSION_NAMES } from '../../shared/names.ts';
 import { Card, HoldToView, PlayerPicker, Progress, ReadyButton, RoleWord, Spotlight, alivePlayers, isMe, type Ctx } from './ui.tsx';
 
 export const PHASE_TITLES: Record<string, string> = {
@@ -613,7 +614,57 @@ function Over({ ctx }: { ctx: Ctx }) {
           </button>
         )}
       </Card>
+      {!!view.history?.length && <History ctx={ctx} />}
     </>
+  );
+}
+
+function History({ ctx }: { ctx: Ctx }) {
+  const { view, name } = ctx;
+  const role = (id: string) => view.players.find((p) => p.id === id)?.revealedRole;
+  const who = (id: string) => (
+    <span className={`role-word ${role(id) ?? ''}`} style={{ fontFamily: 'inherit' }}>
+      {isMe(ctx, id) ? 'You' : name(id)}
+    </span>
+  );
+  return (
+    <details className="card history">
+      <summary>How the game went</summary>
+      {view.history!.map((h, i) =>
+        h.kind === 'mission' ? (
+          <div key={i} className="history-item">
+            <div className="eyebrow">
+              Day {h.day} · {MISSION_NAMES[h.mission!]}
+            </div>
+            <div className={h.success ? 'good' : 'bad'}>{h.success ? 'Succeeded' : 'Failed'}</div>
+            <div className="muted small">{h.summary}</div>
+            {h.objective ? (
+              <div className="small traitor">
+                Secret objective: {h.objective} {h.objectiveAchieved ? '(completed ✔)' : '(not completed)'}
+              </div>
+            ) : (
+              <div className="small muted">No secret objective.</div>
+            )}
+          </div>
+        ) : (
+          <div key={i} className="history-item">
+            <div className="eyebrow">
+              Day {h.day} · Round Table{h.runoff ? ' (re-vote)' : ''}
+            </div>
+            <ul className="list compact">
+              {h.votes!.map((v) => (
+                <li key={v.voter}>
+                  <span>{who(v.voter)}</span>
+                  <span>→ {who(v.target)}</span>
+                </li>
+              ))}
+            </ul>
+            {h.banished && <div className="small">Banished: {who(h.banished)}</div>}
+          </div>
+        ),
+      )}
+      <p className="muted small">Names are coloured by role: red for Traitors, blue for Faithful.</p>
+    </details>
   );
 }
 
