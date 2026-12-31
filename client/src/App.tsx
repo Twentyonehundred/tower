@@ -40,6 +40,8 @@ export function App() {
   const [uid, setUid] = useState<string | null>(null);
   const [code, setCode] = useState<string | null>(readRoom);
   const [error, setError] = useState<string | null>(null);
+  // A choice the player just made, shown straight away while the server catches up.
+  const [pending, setPending] = useState<{ phaseId: number; input: Input } | null>(null);
   const offset = useServerOffset();
   const now = useNow(offset);
   const { view, status } = useRoom(code, uid);
@@ -59,6 +61,12 @@ export function App() {
     joinedOnce.done = true;
     call({ action: 'join', code: view.code, name: autojoin }).then((r) => !r.ok && setError(r.error));
   }, [view, joinedOnce]);
+
+  // Drop the instant choice once the real view has caught up (or moved on).
+  useEffect(() => {
+    if (!pending || !view) return;
+    if (view.phase.id !== pending.phaseId || JSON.stringify(view.me?.input) === JSON.stringify(pending.input)) setPending(null);
+  }, [view, pending]);
 
   useEffect(() => {
     if (!error) return;
@@ -94,13 +102,19 @@ export function App() {
       </section>
     );
   else {
+    const shown =
+      pending && view.me && pending.phaseId === view.phase.id ? { ...view, me: { ...view.me, input: pending.input } } : view;
     const name = (id: string | null | undefined) => view.players.find((p) => p.id === id)?.name ?? '?';
-    const act = (input: Input) => {
+    const act = async (input: Input) => {
       // Turn buttons say which step they were pressed for, so double taps only count once.
       const tagged = input.kind === 'reveal' || input.kind === 'next' || input.kind === 'continue' ? { ...input, step: stepKey(view.phase) } : input;
-      return send({ action: 'act', code: view.code, input: tagged });
+      const instant = ['ready', 'vote', 'night', 'final', 'envelope', 'answer'].includes(input.kind);
+      if (instant) setPending({ phaseId: view.phase.id, input });
+      const ok = await send({ action: 'act', code: view.code, input: tagged });
+      if (instant && !ok) setPending(null);
+      return ok;
     };
-    const ctx: Ctx = { view, now, send, act, name };
+    const ctx: Ctx = { view: shown, now, send, act, name };
     body = <Game ctx={ctx} onLeave={() => goTo(null)} />;
   }
 

@@ -33,11 +33,8 @@ export function firebaseStore(): Store {
   const db = getDatabase(app());
   return {
     async transact(code, fn) {
-      await db.ref(`rooms/${code}`).transaction((current: Room | null) => fn(current));
-    },
-    async presence(code) {
-      const snap = await db.ref(`presence/${code}`).get();
-      return (snap.val() as Record<string, boolean> | null) ?? {};
+      // applyLocally: false skips firing local events we don't listen to anyway.
+      await db.ref(`rooms/${code}`).transaction((current: Room | null) => fn(current), undefined, false);
     },
   };
 }

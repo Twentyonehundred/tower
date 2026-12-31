@@ -7,11 +7,9 @@ function memoryStore() {
   const presence: Record<string, Record<string, boolean>> = {};
   const store: Store = {
     async transact(code, fn) {
-      const next = fn(rooms[code] ? structuredClone(rooms[code]) : null);
+      const current = rooms[code] ? { ...structuredClone(rooms[code]), presence: presence[code] } : null;
+      const next = fn(current);
       if (next) rooms[code] = next;
-    },
-    async presence(code) {
-      return presence[code] ?? {};
     },
   };
   return { store, rooms, presence };

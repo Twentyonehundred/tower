@@ -25,12 +25,13 @@ export interface Room {
   public: string;
   views: Record<string, string>;
   updatedAt: number;
+  /** written by phones themselves (connected or not) */
+  presence?: Record<string, boolean>;
 }
 
 export interface Store {
   /** Atomically read-modify-write rooms/{code}. `fn` may run more than once. */
   transact(code: string, fn: (room: Room | null) => Room | null): Promise<void>;
-  presence(code: string): Promise<Record<string, boolean>>;
 }
 
 export type GameRequest =
@@ -97,7 +98,6 @@ export async function handle(
 
   const code = String((req as { code?: string }).code ?? '').toUpperCase();
   if (!/^[A-Z]{4}$/.test(code)) return { ok: false, error: 'Room codes are 4 letters.' };
-  const presence = await store.presence(code);
 
   let error: string | null = null;
   await store.transact(code, (room) => {
@@ -108,7 +108,7 @@ export async function handle(
     }
     const t = now();
     const s = normalize(JSON.parse(room.state), t);
-    applyPresence(s, presence);
+    applyPresence(s, room.presence ?? {});
     const member = !!s.players[uid];
     const needsMember = req.action !== 'join' && req.action !== 'tick';
     if (needsMember && !member) {
@@ -156,7 +156,12 @@ export async function handle(
     }
     runBots(s, rng, t);
     tick(s, rng, t);
-    return serialize(s, t);
+    const next = serialize(s, t);
+    // Nothing changed (a routine tick, or a rejected action): write back exactly
+    // what we read. Firebase still checks it was current, but identical data
+    // doesn't invalidate anyone else's in-flight request on the same room.
+    if (next.state === room.state && next.public === room.public && sameViews(next.views, room.views)) return room;
+    return { ...next, presence: room.presence ?? {} };
   });
 
   return error ? { ok: false, error } : { ok: true, code };
@@ -187,4 +192,10 @@ function normalize(saved: GameState, now: number): GameState {
   // A game saved mid-mission by an older version can't be continued.
   if ((ph.type === 'mission' && !ph.mission) || !('lastChange' in saved)) resetToLobby(s, now);
   return s;
+}
+
+function sameViews(a: Record<string, string>, b: Record<string, string> | undefined): boolean {
+  if (!b) return false;
+  const keys = Object.keys(a);
+  return keys.length === Object.keys(b).length && keys.every((k) => a[k] === b[k]);
 }

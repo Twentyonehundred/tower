@@ -58,7 +58,7 @@ export function useRoom(code: string | null, uid: string | null): { view: View |
   useEffect(() => {
     setPresence(null);
     if (!code || !uid) return;
-    return onValue(ref(db, `presence/${code}`), (s) => setPresence(s.val() ?? {}), () => setPresence(null));
+    return onValue(ref(db, `rooms/${code}/presence`), (s) => setPresence(s.val() ?? {}), () => setPresence(null));
   }, [code, uid]);
 
   // Use my view unless the public one is newer (e.g. I was just removed from the lobby).
@@ -74,7 +74,7 @@ export function useRoom(code: string | null, uid: string | null): { view: View |
 export function usePresence(code: string | null, uid: string | null, joined: boolean) {
   useEffect(() => {
     if (!code || !uid || !joined) return;
-    const me = ref(db, `presence/${code}/${uid}`);
+    const me = ref(db, `rooms/${code}/presence/${uid}`);
     const off = onValue(ref(db, '.info/connected'), (s) => {
       if (s.val() !== true) return;
       onDisconnect(me).set(false).then(() => set(me, true));
