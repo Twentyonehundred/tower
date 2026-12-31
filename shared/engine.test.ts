@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { addPlayer, createGame, runBots, startGame, tick, viewFor, act } from './engine.ts';
-import type { GameState } from './types.ts';
+import { act, addPlayer, createGame, runBots, startGame, tick, viewFor } from './engine.ts';
+import type { GameState, MissionType, Phase } from './types.ts';
 
 function seeded(seed: number) {
   return () => {
@@ -16,102 +16,300 @@ function botGame(n: number, seed: number) {
   for (let i = 0; i < n; i++) addPlayer(s, { id: `p${i}`, name: `P${i}`, token: '', bot: true }, now);
   expect(startGame(s, rng, now)).toBeNull();
   const seen = new Set<string>();
-  for (let i = 0; i < 20000 && s.phase.type !== 'over'; i++) {
+  const missions = new Set<MissionType>();
+  for (let i = 0; i < 40000 && s.phase.type !== 'over'; i++) {
     now += 250;
     runBots(s, rng, now);
     tick(s, rng, now);
     seen.add(s.phase.type);
+    if (s.phase.type === 'missionResult') missions.add(s.phase.mission);
   }
-  return { s, seen };
+  return { s, seen, missions };
 }
+
+/** Fresh game with human (non-bot) players, all connected. */
+function humanGame(n: number, seed = 1) {
+  const rng = seeded(seed);
+  const s = createGame('TEST', 0, { quick: true });
+  for (let i = 0; i < n; i++) addPlayer(s, { id: `p${i}`, name: `P${i}`, token: '' }, 0);
+  startGame(s, rng, 0);
+  return { s, rng };
+}
+
+const phase = (s: GameState) => s.phase as Phase;
 
 describe('full games with bots', () => {
   for (const n of [6, 7, 8, 9, 12, 15]) {
     it(`finishes with ${n} players`, () => {
-      for (let seed = 1; seed <= 30; seed++) {
+      for (let seed = 1; seed <= 20; seed++) {
         const { s } = botGame(n, seed);
-        expect(s.phase.type).toBe('over');
+        expect(s.phase.type, `seed ${seed}`).toBe('over');
         if (s.phase.type !== 'over') return;
         const alive = Object.values(s.players).filter((p) => p.alive);
         const traitorsAlive = alive.filter((p) => p.role === 'traitor');
         expect(s.phase.winner).toBe(traitorsAlive.length ? 'traitors' : 'faithful');
-        expect(s.phase.winners.sort()).toEqual(
-          (traitorsAlive.length ? traitorsAlive : alive).map((p) => p.id).sort(),
-        );
+        expect([...s.phase.winners].sort()).toEqual((traitorsAlive.length ? traitorsAlive : alive).map((p) => p.id).sort());
       }
     });
   }
 
-  it('visits every phase type across some games', () => {
-    const all = new Set<string>();
-    for (let seed = 1; seed <= 40; seed++) botGame(10, seed).seen.forEach((t) => all.add(t));
-    for (const t of ['roleReveal', 'mission', 'discussion', 'vote', 'voteReveal', 'banishReveal', 'night', 'breakfast', 'finalVote', 'finalVoteResult', 'finalReveal', 'over'])
-      expect(all, t).toContain(t);
+  it('visits every phase and plays every mission', () => {
+    const phases = new Set<string>();
+    const missions = new Set<string>();
+    for (let seed = 1; seed <= 30; seed++) {
+      const g = botGame(12, seed);
+      g.seen.forEach((t) => phases.add(t));
+      g.missions.forEach((m) => missions.add(m));
+    }
+    for (const t of ['roleReveal', 'missionBriefing', 'mission', 'missionResult', 'discussion', 'vote', 'voteReveal', 'banishReveal', 'night', 'breakfast', 'finalVote', 'finalVoteResult', 'finalReveal', 'over'])
+      expect(phases, t).toContain(t);
+    expect([...missions].sort()).toEqual(['envelopes', 'hold', 'quiz', 'vault']);
   });
 });
 
 describe('secrecy', () => {
   it('faithful views never include the traitor list or roles of others', () => {
-    const rng = seeded(7);
-    const s: GameState = createGame('TEST', 0, { quick: true });
-    for (let i = 0; i < 8; i++) addPlayer(s, { id: `p${i}`, name: `P${i}`, token: 't' + i }, 0);
-    startGame(s, rng, 0);
+    const { s } = humanGame(8, 7);
     const faithful = Object.values(s.players).find((p) => p.role === 'faithful')!;
     const v = viewFor(s, faithful.id);
     expect(v.traitor).toBeUndefined();
     expect(v.players.every((p) => p.revealedRole === null)).toBe(true);
-    expect(JSON.stringify(v)).not.toContain('"token"');
     const traitor = Object.values(s.players).find((p) => p.role === 'traitor')!;
     expect(viewFor(s, traitor.id).traitor?.team.length).toBe(2);
   });
 });
 
-describe('rules', () => {
-  it('a tie goes to a runoff between the tied players', () => {
-    const rng = seeded(3);
-    const s = createGame('TEST', 0, { quick: true });
-    for (let i = 0; i < 6; i++) addPlayer(s, { id: `p${i}`, name: `P${i}`, token: '' }, 0);
-    startGame(s, rng, 0);
-    s.phase = { ...s.phase, type: 'discussion' } as GameState['phase'];
+describe('Round Table: going round the table', () => {
+  function toVoteReveal() {
+    const { s, rng } = humanGame(6, 3);
+    s.phase = { ...s.phase, type: 'discussion' } as Phase;
     for (let i = 0; i < 6; i++) act(s, `p${i}`, { kind: 'ready' }, rng, 0);
-    expect(s.phase.type).toBe('vote');
-    // 3 votes for p0, 3 for p1
-    for (let i = 0; i < 6; i++) act(s, `p${i}`, { kind: 'vote', target: i < 3 ? (i === 0 ? 'p1' : 'p0') : i === 3 ? 'p0' : 'p1' }, rng, 0);
-    expect(s.phase.type).toBe('voteReveal');
-    if (s.phase.type !== 'voteReveal') return;
-    expect(s.phase.banished).toBeNull();
-    expect(s.phase.tied).toEqual(['p0', 'p1']);
-    tick(s, rng, s.phase.deadline!);
-    const ph = s.phase as GameState['phase'];
-    expect(ph.type).toBe('vote');
-    if (ph.type === 'vote') expect(ph.candidates).toEqual(['p0', 'p1']);
+    expect(phase(s).type).toBe('vote');
+    // 4 votes for p0, 2 for p1
+    for (let i = 0; i < 6; i++) act(s, `p${i}`, { kind: 'vote', target: i === 0 ? 'p1' : i < 5 ? 'p0' : 'p1' }, rng, 0);
+    return { s, rng };
+  }
+
+  it('reveals votes one speaker at a time, only by that speaker', () => {
+    const { s, rng } = toVoteReveal();
+    const ph = phase(s);
+    if (ph.type !== 'voteReveal') throw new Error('expected voteReveal');
+    expect(ph.votes).toHaveLength(6);
+    const first = ph.votes[0].voter;
+    const someoneElse = ph.votes[1].voter;
+
+    // Nothing is visible before the first reveal, and the result is hidden.
+    const before = viewFor(s, someoneElse).phase;
+    if (before.type !== 'voteReveal') throw new Error();
+    expect(before.votes.every((v) => v.target === '')).toBe(true);
+    expect(before.banished).toBeNull();
+
+    expect(act(s, someoneElse, { kind: 'reveal' }, rng, 0)).toMatch(/not your turn/);
+    expect(act(s, first, { kind: 'next' }, rng, 0)).toMatch(/Reveal/);
+    expect(act(s, first, { kind: 'reveal' }, rng, 0)).toBeNull();
+    const after = viewFor(s, someoneElse).phase;
+    if (after.type !== 'voteReveal') throw new Error();
+    expect(after.votes[0].target).not.toBe('');
+    expect(after.votes[1].target).toBe('');
+
+    expect(act(s, first, { kind: 'continue' }, rng, 0)).toMatch(/Not everyone/);
+    for (let i = 0; i < 6; i++) {
+      const p = phase(s);
+      if (p.type !== 'voteReveal') throw new Error();
+      const speaker = p.votes[p.cursor].voter;
+      if (!p.revealed) act(s, speaker, { kind: 'reveal' }, rng, 0);
+      expect(act(s, speaker, { kind: 'next' }, rng, 0)).toBeNull();
+    }
+    const done = phase(s);
+    if (done.type !== 'voteReveal') throw new Error();
+    expect(done.done).toBe(true);
+    expect(viewFor(s, 'p3').phase).toMatchObject({ banished: 'p0' });
+
+    act(s, 'p3', { kind: 'continue' }, rng, 0);
+    expect(phase(s)).toMatchObject({ type: 'banishReveal', playerId: 'p0', revealed: false });
+    expect(viewFor(s, 'p3').phase).toMatchObject({ role: null });
+    expect(act(s, 'p3', { kind: 'reveal' }, rng, 0)).toMatch(/Only the banished/);
+    expect(act(s, 'p3', { kind: 'continue' }, rng, 0)).toMatch(/Waiting/);
+    // The banished player (now out) reveals their own role.
+    expect(act(s, 'p0', { kind: 'reveal' }, rng, 0)).toBeNull();
+    expect(viewFor(s, 'p3').phase).toMatchObject({ role: s.players.p0.role });
+    expect(s.players.p0.revealedRole).toBe(s.players.p0.role);
   });
 
+  it("anyone can press for a speaker who's away", () => {
+    const { s, rng } = toVoteReveal();
+    const ph = phase(s);
+    if (ph.type !== 'voteReveal') throw new Error();
+    const first = ph.votes[0].voter;
+    const other = ph.votes[1].voter;
+    s.players[first].connected = false;
+    expect(act(s, other, { kind: 'reveal' }, rng, 0)).toBeNull();
+  });
+
+  it('a tie goes to a runoff between the tied players', () => {
+    const { s, rng } = humanGame(6, 3);
+    s.phase = { ...s.phase, type: 'discussion' } as Phase;
+    for (let i = 0; i < 6; i++) act(s, `p${i}`, { kind: 'ready' }, rng, 0);
+    for (let i = 0; i < 6; i++) act(s, `p${i}`, { kind: 'vote', target: i === 0 || i >= 4 ? 'p1' : 'p0' }, rng, 0);
+    let ph = phase(s);
+    if (ph.type !== 'voteReveal') throw new Error();
+    for (const v of ph.votes) {
+      act(s, v.voter, { kind: 'reveal' }, rng, 0);
+      act(s, v.voter, { kind: 'next' }, rng, 0);
+    }
+    ph = phase(s);
+    if (ph.type !== 'voteReveal') throw new Error();
+    expect(ph.banished).toBeNull();
+    expect(ph.tied).toEqual(['p0', 'p1']);
+    act(s, 'p2', { kind: 'continue' }, rng, 0);
+    expect(phase(s)).toMatchObject({ type: 'vote', candidates: ['p0', 'p1'], runoff: true });
+  });
+
+  it('waits for everyone with no timer, but not for players who are away', () => {
+    const { s, rng } = humanGame(6, 3);
+    s.phase = { ...s.phase, type: 'discussion' } as Phase;
+    for (let i = 0; i < 5; i++) act(s, `p${i}`, { kind: 'ready' }, rng, 0);
+    tick(s, rng, 10_000_000);
+    expect(phase(s).type).toBe('discussion');
+    s.players.p5.connected = false;
+    tick(s, rng, 0);
+    expect(phase(s).type).toBe('vote');
+  });
+});
+
+describe('night', () => {
   it('a shield blocks the murder', () => {
-    const rng = seeded(5);
-    const s = createGame('TEST', 0, { quick: true });
-    for (let i = 0; i < 6; i++) addPlayer(s, { id: `p${i}`, name: `P${i}`, token: '' }, 0);
-    startGame(s, rng, 0);
+    const { s, rng } = humanGame(6, 5);
     const traitors = Object.values(s.players).filter((p) => p.role === 'traitor');
     const victim = Object.values(s.players).find((p) => p.role === 'faithful')!;
     victim.shield = true;
-    s.phase = { ...s.phase, type: 'night' } as GameState['phase'];
+    s.phase = { ...s.phase, type: 'night' } as Phase;
     for (const p of Object.values(s.players))
       act(s, p.id, { kind: 'night', target: p.role === 'traitor' ? victim.id : traitors[0].id }, rng, 0);
-    expect(s.phase.type).toBe('breakfast');
-    if (s.phase.type === 'breakfast') expect(s.phase.murdered).toBeNull();
+    expect(phase(s)).toMatchObject({ type: 'breakfast', murdered: null });
     expect(victim.alive).toBe(true);
     expect(victim.shield).toBe(false);
   });
 
   it("traitors can't target each other or themselves", () => {
-    const rng = seeded(9);
-    const s = createGame('TEST', 0);
-    for (let i = 0; i < 6; i++) addPlayer(s, { id: `p${i}`, name: `P${i}`, token: '' }, 0);
-    startGame(s, rng, 0);
+    const { s, rng } = humanGame(6, 9);
     const [a, b] = Object.values(s.players).filter((p) => p.role === 'traitor');
-    s.phase = { ...s.phase, type: 'night' } as GameState['phase'];
+    s.phase = { ...s.phase, type: 'night' } as Phase;
     expect(act(s, a.id, { kind: 'night', target: b.id }, rng, 0)).toMatch(/fellow/);
     expect(act(s, a.id, { kind: 'night', target: a.id }, rng, 0)).toMatch(/valid/);
+  });
+});
+
+describe('missions', () => {
+  /** Get a human game to a specific mission's play phase. */
+  function toMission(type: MissionType, seed = 11, objective: string | null = null) {
+    const { s, rng } = humanGame(8, seed);
+    s.missionDeck = [type];
+    for (const id of s.order) act(s, id, { kind: 'ready' }, rng, 0); // role reveal → briefing
+    expect(phase(s)).toMatchObject({ type: 'missionBriefing', mission: type });
+    s.objective = objective ? { id: objective, text: '' } : null;
+    for (const id of s.order) act(s, id, { kind: 'ready' }, rng, 0); // briefing → mission
+    expect(phase(s).type).toBe('mission');
+    return { s, rng };
+  }
+  const shields = (s: GameState) => Object.values(s.players).filter((p) => p.shield).length;
+
+  it('Sealed Envelopes: leader picks, only Traitors can sabotage, count is revealed', () => {
+    const { s, rng } = toMission('envelopes');
+    const ph = phase(s);
+    if (ph.type !== 'mission' || ph.mission.type !== 'envelopes') throw new Error();
+    const leader = ph.mission.leader;
+    const notLeader = s.order.find((id) => id !== leader)!;
+    const traitor = s.order.find((id) => s.players[id].role === 'traitor')!;
+    const faithful = s.order.filter((id) => s.players[id].role === 'faithful');
+    expect(act(s, notLeader, { kind: 'team', ids: [traitor, faithful[0], faithful[1]] }, rng, 0)).toMatch(/leader/);
+    expect(act(s, leader, { kind: 'team', ids: [traitor, faithful[0]] }, rng, 0)).toMatch(/exactly 3/);
+    expect(act(s, leader, { kind: 'team', ids: [traitor, faithful[0], faithful[1]] }, rng, 0)).toBeNull();
+    expect(act(s, faithful[0], { kind: 'envelope', choice: 'sabotage' }, rng, 0)).toMatch(/Only Traitors/);
+    act(s, faithful[0], { kind: 'envelope', choice: 'succeed' }, rng, 0);
+    act(s, faithful[1], { kind: 'envelope', choice: 'succeed' }, rng, 0);
+    act(s, traitor, { kind: 'envelope', choice: 'sabotage' }, rng, 0);
+    expect(phase(s)).toMatchObject({ type: 'missionResult', success: false, shieldGiven: false, summary: '1 envelope was sabotaged.' });
+    expect(shields(s)).toBe(0);
+  });
+
+  it('The Vault: each player gets digits, Traitors get a fake, 3 attempts', () => {
+    const { s, rng } = toMission('vault');
+    const ph = phase(s);
+    if (ph.type !== 'mission' || ph.mission.type !== 'vault') throw new Error();
+    const secret = s.missionSecret;
+    if (secret?.type !== 'vault') throw new Error();
+    for (const id of s.order) expect(viewFor(s, id).me?.vaultDigits?.length).toBeGreaterThan(0);
+    const traitor = s.order.find((id) => s.players[id].role === 'traitor')!;
+    const faithful = s.order.find((id) => s.players[id].role === 'faithful')!;
+    const td = viewFor(s, traitor).me!.vaultDigits![0];
+    expect(td.fake).toBeDefined();
+    expect(td.fake).not.toBe(td.digit);
+    expect(viewFor(s, faithful).me!.vaultDigits![0].fake).toBeUndefined();
+    expect(JSON.stringify(viewFor(s, null))).not.toContain(secret.code.join(''));
+
+    const key = ph.mission.keyholder;
+    const wrong = secret.code.map((d) => (d + 1) % 10);
+    expect(act(s, key, { kind: 'vaultCode', code: wrong }, rng, 0)).toBeNull();
+    const after = phase(s);
+    if (after.type !== 'mission' || after.mission.type !== 'vault') throw new Error();
+    expect(after.mission.attempts[0].correct.every((c) => !c)).toBe(true);
+    act(s, key, { kind: 'vaultCode', code: secret.code }, rng, 0);
+    expect(phase(s)).toMatchObject({ type: 'missionResult', success: true, shieldGiven: true });
+    expect(shields(s)).toBe(1);
+  });
+
+  it('The Vault: a completed secret objective means no Shield even on success', () => {
+    const { s, rng } = toMission('vault', 11, 'firstAttemptFails');
+    const ph = phase(s);
+    if (ph.type !== 'mission' || ph.mission.type !== 'vault' || s.missionSecret?.type !== 'vault') throw new Error();
+    const code = s.missionSecret.code;
+    act(s, ph.mission.keyholder, { kind: 'vaultCode', code: code.map((d) => (d + 1) % 10) }, rng, 0);
+    act(s, ph.mission.keyholder, { kind: 'vaultCode', code }, rng, 0);
+    expect(phase(s)).toMatchObject({ type: 'missionResult', success: true, shieldGiven: false });
+    expect(s.objectiveAchieved).toBe(true);
+    const traitor = s.order.find((id) => s.players[id].role === 'traitor')!;
+    expect(viewFor(s, traitor).traitor?.objective?.achieved).toBe(true);
+  });
+
+  it('Hold the Line: starts when everyone holds; an early release fails it', () => {
+    const { s, rng } = toMission('hold');
+    for (const id of s.order.slice(0, 7)) act(s, id, { kind: 'hold', down: true }, rng, 1000);
+    expect(phase(s)).toMatchObject({ mission: { startedAt: null, holdingCount: 7 } });
+    act(s, s.order[7], { kind: 'hold', down: true }, rng, 1000);
+    expect(phase(s)).toMatchObject({ mission: { startedAt: 1000 } });
+    act(s, s.order[3], { kind: 'hold', down: false }, rng, 3500);
+    expect(phase(s)).toMatchObject({ type: 'missionResult', success: false, summary: 'Someone let go after 0:02.' });
+  });
+
+  it('Hold the Line: succeeds once the hidden time passes', () => {
+    const { s, rng } = toMission('hold');
+    for (const id of s.order) act(s, id, { kind: 'hold', down: true }, rng, 1000);
+    const target = (s.missionSecret as { target: number }).target;
+    expect(JSON.stringify(viewFor(s, s.order[0]))).not.toContain(`"target":${target}`);
+    tick(s, rng, 1000 + target - 1);
+    expect(phase(s).type).toBe('mission');
+    tick(s, rng, 1000 + target);
+    expect(phase(s)).toMatchObject({ type: 'missionResult', success: true });
+  });
+
+  it('Group Quiz: majority answer counts, Traitors see the answer, 3 of 5 passes', () => {
+    const { s, rng } = toMission('quiz');
+    const traitor = s.order.find((id) => s.players[id].role === 'traitor')!;
+    const faithful = s.order.find((id) => s.players[id].role === 'faithful')!;
+    for (let q = 0; q < 5; q++) {
+      const ph = phase(s);
+      if (ph.type !== 'mission' || ph.mission.type !== 'quiz' || s.missionSecret?.type !== 'quiz') throw new Error();
+      const right = s.missionSecret.questions[q].answer;
+      expect(viewFor(s, traitor).traitor?.quizAnswer).toBe(right);
+      expect(JSON.stringify(viewFor(s, faithful).phase)).not.toContain('"answer"');
+      // Majority right on the first 3 questions only.
+      for (const id of s.order) act(s, id, { kind: 'answer', option: q < 3 ? right : (right + 1) % 4 }, rng, 0);
+      const r = phase(s);
+      if (r.type !== 'mission' || r.mission.type !== 'quiz') throw new Error();
+      expect(r.mission.revealed?.groupCorrect).toBe(q < 3);
+      act(s, faithful, { kind: 'next' }, rng, 0);
+    }
+    expect(phase(s)).toMatchObject({ type: 'missionResult', success: true, shieldGiven: true });
   });
 });

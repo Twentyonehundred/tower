@@ -1,11 +1,20 @@
-// Game rules. No networking here: the server calls these and broadcasts views.
+// Game rules. No networking here: the server calls these and stores the result.
 // Functions mutate the state they're given. Randomness and time are passed in
 // so tests can run whole games deterministically.
+//
+// Pacing: there are no countdowns pushing people along. Phases move on when
+// everyone present is ready, or when the person whose turn it is presses a
+// button (revealing their vote, their role, and so on).
 
+import { QUESTIONS } from './questions.ts';
 import type {
   FinalChoice,
   GameState,
   Input,
+  MissionPublic,
+  MissionSecret,
+  MissionType,
+  Objective,
   Phase,
   Player,
   Rng,
@@ -16,15 +25,16 @@ import type {
 } from './types.ts';
 
 export const MAX_PLAYERS = 16;
+export const MISSION_TYPES: MissionType[] = ['envelopes', 'vault', 'hold', 'quiz'];
+const QUIZ_LENGTH = 5;
+const QUIZ_PASS = 3;
+const VAULT_ATTEMPTS = 3;
 
-const SECONDS = {
-  normal: { roleReveal: 60, mission: 300, discussion: 240, vote: 60, banishReveal: 10, night: 90, finalVote: 60, finalVoteResult: 8 },
-  quick: { roleReveal: 20, mission: 15, discussion: 30, vote: 20, banishReveal: 5, night: 25, finalVote: 20, finalVoteResult: 4 },
+const PACE = {
+  normal: { botMin: 1500, botSpread: 4000, breakfastStep: 1500, holdMin: 20000, holdSpread: 25000, holdObjective: 10000 },
+  quick: { botMin: 300, botSpread: 1200, breakfastStep: 400, holdMin: 6000, holdSpread: 6000, holdObjective: 3000 },
 };
-const STEP_MS = {
-  normal: { voteReveal: 2500, breakfast: 1500, finalReveal: 3000, tail: 5000 },
-  quick: { voteReveal: 800, breakfast: 400, finalReveal: 1000, tail: 2500 },
-};
+const pace = (s: GameState) => PACE[s.settings.quick ? 'quick' : 'normal'];
 
 // ---------- helpers ----------
 
@@ -48,33 +58,42 @@ function pick<T>(arr: T[], rng: Rng): T {
   return arr[Math.floor(rng() * arr.length)];
 }
 
-function secs(s: GameState, key: keyof (typeof SECONDS)['normal']): number {
-  return SECONDS[s.settings.quick ? 'quick' : 'normal'][key] * 1000;
-}
-function steps(s: GameState) {
-  return STEP_MS[s.settings.quick ? 'quick' : 'normal'];
-}
-
 const alive = (s: GameState): Player[] => s.order.map((id) => s.players[id]).filter((p) => p.alive);
 const aliveWithRole = (s: GameState, role: Role) => alive(s).filter((p) => p.role === role);
-/** players we wait for before moving on early: alive and present */
+/** players we wait for before moving on: alive and present */
 const active = (s: GameState) => alive(s).filter((p) => p.connected || p.bot);
+const present = (p: Player | undefined) => !!p && (p.bot || p.connected);
 
-function allActiveSubmitted(s: GameState): boolean {
-  const a = active(s);
-  return a.length > 0 && a.every((p) => s.inputs[p.id]);
+function allSubmitted(s: GameState, ids: string[]): boolean {
+  const waitFor = ids.filter((id) => present(s.players[id]));
+  return waitFor.length > 0 && waitFor.every((id) => s.inputs[id]);
+}
+const allActiveSubmitted = (s: GameState) => allSubmitted(s, alive(s).map((p) => p.id));
+
+/** The person whose turn it is presses the button, unless they're a bot or away. */
+function canControl(s: GameState, speaker: string, actor: string): boolean {
+  const p = s.players[speaker];
+  return actor === speaker || !p || !present(p) || p.bot;
 }
 
 type PhaseInit = Phase extends infer P
   ? P extends Phase
-    ? Omit<P, 'id' | 'startedAt' | 'deadline'> & { duration: number | null }
+    ? Omit<P, 'id' | 'startedAt' | 'deadline'> & { deadline?: number | null }
     : never
   : never;
 
 function setPhase(s: GameState, now: number, init: PhaseInit) {
-  const { duration, ...rest } = init;
-  s.phase = { ...rest, id: s.nextPhaseId++, startedAt: now, deadline: duration == null ? null : now + duration } as Phase;
+  s.phase = { deadline: null, ...init, id: s.nextPhaseId++, startedAt: now } as Phase;
   s.inputs = {};
+  s.lastChange = now;
+}
+
+/** Players in seating order, starting from a random seat. */
+function aroundTheTable(s: GameState, ids: string[], rng: Rng): string[] {
+  const seated = s.order.filter((id) => ids.includes(id));
+  if (!seated.length) return seated;
+  const start = Math.floor(rng() * seated.length);
+  return [...seated.slice(start), ...seated.slice(0, start)];
 }
 
 // ---------- setup ----------
@@ -92,6 +111,13 @@ export function createGame(code: string, now: number, settings?: Partial<Setting
     log: [],
     suspicions: [],
     nextPhaseId: 1,
+    lastChange: now,
+    missionDeck: [],
+    lastMission: null,
+    usedQuestions: [],
+    missionSecret: null,
+    objective: null,
+    objectiveAchieved: null,
   };
 }
 
@@ -136,26 +162,7 @@ export function updateSettings(s: GameState, patch: Partial<Settings>): string |
   return null;
 }
 
-export function startGame(s: GameState, rng: Rng, now: number): string | null {
-  if (s.phase.type !== 'lobby') return 'The game has already started.';
-  const n = s.order.length;
-  if (n < s.settings.minPlayers) return `Need at least ${s.settings.minPlayers} players.`;
-  const traitors = Math.min(s.settings.traitors ?? defaultTraitors(n), Math.floor((n - 1) / 2));
-  const shuffled = shuffle(s.order, rng);
-  for (const id of s.order) {
-    Object.assign(s.players[id], { alive: true, role: 'faithful', shield: false, out: null, revealedRole: null });
-  }
-  for (const id of shuffled.slice(0, traitors)) s.players[id].role = 'traitor';
-  s.endgame = false;
-  s.traitorChat = [];
-  s.log = [];
-  s.suspicions = [];
-  setPhase(s, now, { type: 'roleReveal', day: 1, duration: secs(s, 'roleReveal') });
-  return null;
-}
-
-/** Back to the lobby with the same players. */
-export function resetToLobby(s: GameState, now: number) {
+function clearGame(s: GameState) {
   for (const id of s.order) {
     Object.assign(s.players[id], { alive: true, role: null, shield: false, out: null, revealedRole: null });
   }
@@ -163,7 +170,29 @@ export function resetToLobby(s: GameState, now: number) {
   s.traitorChat = [];
   s.log = [];
   s.suspicions = [];
-  setPhase(s, now, { type: 'lobby', day: 0, duration: null });
+  s.missionDeck = [];
+  s.lastMission = null;
+  s.missionSecret = null;
+  s.objective = null;
+  s.objectiveAchieved = null;
+}
+
+export function startGame(s: GameState, rng: Rng, now: number): string | null {
+  if (s.phase.type !== 'lobby') return 'The game has already started.';
+  const n = s.order.length;
+  if (n < s.settings.minPlayers) return `Need at least ${s.settings.minPlayers} players.`;
+  clearGame(s);
+  const traitors = Math.min(s.settings.traitors ?? defaultTraitors(n), Math.floor((n - 1) / 2));
+  for (const id of s.order) s.players[id].role = 'faithful';
+  for (const id of shuffle(s.order, rng).slice(0, traitors)) s.players[id].role = 'traitor';
+  setPhase(s, now, { type: 'roleReveal', day: 1 });
+  return null;
+}
+
+/** Back to the lobby with the same players. */
+export function resetToLobby(s: GameState, now: number) {
+  clearGame(s);
+  setPhase(s, now, { type: 'lobby', day: 0 });
 }
 
 // ---------- player actions ----------
@@ -171,33 +200,201 @@ export function resetToLobby(s: GameState, now: number) {
 export function act(s: GameState, playerId: string, input: Input, rng: Rng, now: number): string | null {
   const p = s.players[playerId];
   if (!p) return 'You are not in this game.';
-  if (!p.alive) return 'You are out of the game.';
+  const err = apply(s, p, input, rng, now);
+  if (err) return err;
+  s.lastChange = now;
+  tick(s, rng, now);
+  return null;
+}
+
+function apply(s: GameState, p: Player, input: Input, rng: Rng, now: number): string | null {
   const ph = s.phase;
+  const needAlive = () => (p.alive ? null : 'You are out of the game.');
 
   switch (input.kind) {
+    // ----- simple per-player submissions -----
     case 'ready':
-      if (ph.type !== 'roleReveal' && ph.type !== 'mission' && ph.type !== 'discussion') return 'Nothing to be ready for.';
-      break;
-    case 'vote': {
+      if (!['roleReveal', 'missionBriefing', 'discussion', 'breakfast'].includes(ph.type)) return 'Nothing to be ready for.';
+      return needAlive() ?? store(s, p, input);
+
+    case 'vote':
       if (ph.type !== 'vote') return 'Voting is not open.';
-      if (input.target === playerId) return "You can't vote for yourself.";
+      if (input.target === p.id) return "You can't vote for yourself.";
       if (!ph.candidates.includes(input.target)) return 'Not a valid choice.';
-      break;
-    }
+      return needAlive() ?? store(s, p, input);
+
     case 'night': {
       if (ph.type !== 'night') return 'It is not night.';
       const t = s.players[input.target];
-      if (!t || !t.alive || t.id === playerId) return 'Not a valid choice.';
+      if (!t || !t.alive || t.id === p.id) return 'Not a valid choice.';
       if (p.role === 'traitor' && t.role === 'traitor') return "You can't murder a fellow Traitor.";
-      break;
+      return needAlive() ?? store(s, p, input);
     }
+
     case 'final':
       if (ph.type !== 'finalVote') return 'There is no final vote right now.';
-      break;
+      return needAlive() ?? store(s, p, input);
+
+    // ----- missions -----
+    case 'team': {
+      if (ph.type !== 'mission' || ph.mission.type !== 'envelopes' || ph.mission.step !== 'team') return 'Not choosing a team now.';
+      const m = ph.mission;
+      if (!canControl(s, m.leader, p.id)) return 'Only the leader chooses the team.';
+      const ids = [...new Set(input.ids)];
+      if (ids.length !== m.teamSize || !ids.every((id) => s.players[id]?.alive)) return `Choose exactly ${m.teamSize} players.`;
+      m.team = s.order.filter((id) => ids.includes(id));
+      m.step = 'envelopes';
+      s.inputs = {};
+      return null;
+    }
+
+    case 'envelope': {
+      if (ph.type !== 'mission' || ph.mission.type !== 'envelopes' || ph.mission.step !== 'envelopes') return 'No envelopes right now.';
+      if (!ph.mission.team.includes(p.id)) return "You're not on the team.";
+      if (input.choice === 'sabotage' && p.role !== 'traitor') return 'Only Traitors can sabotage.';
+      return needAlive() ?? store(s, p, input);
+    }
+
+    case 'vaultCode': {
+      if (ph.type !== 'mission' || ph.mission.type !== 'vault') return 'There is no vault right now.';
+      const m = ph.mission;
+      const secret = s.missionSecret as Extract<MissionSecret, { type: 'vault' }>;
+      if (!canControl(s, m.keyholder, p.id)) return 'Only the Keyholder can enter the code.';
+      const code = input.code;
+      if (!Array.isArray(code) || code.length !== m.length || !code.every((d) => Number.isInteger(d) && d >= 0 && d <= 9))
+        return `Enter ${m.length} digits.`;
+      const correct = code.map((d, i) => d === secret.code[i]);
+      m.attempts.push({ code, correct });
+      return null;
+    }
+
+    case 'hold': {
+      if (ph.type !== 'mission' || ph.mission.type !== 'hold') return 'Nothing to hold.';
+      const m = ph.mission;
+      const secret = s.missionSecret as Extract<MissionSecret, { type: 'hold' }>;
+      if (!p.alive) return 'You are out of the game.';
+      if (input.down) {
+        if (!secret.holding.includes(p.id)) secret.holding.push(p.id);
+      } else {
+        secret.holding = secret.holding.filter((id) => id !== p.id);
+        if (m.startedAt != null && secret.releasedAt == null) secret.releasedAt = now - m.startedAt;
+      }
+      m.holdingCount = secret.holding.length;
+      return null;
+    }
+
+    case 'answer': {
+      if (ph.type !== 'mission' || ph.mission.type !== 'quiz') return 'There is no quiz right now.';
+      if (ph.mission.revealed) return 'Answers are locked.';
+      if (!Number.isInteger(input.option) || input.option < 0 || input.option > 3) return 'Not a valid answer.';
+      return needAlive() ?? store(s, p, input);
+    }
+
+    // ----- turn-based controls -----
+    case 'reveal':
+      return reveal(s, p);
+
+    case 'next':
+      return next(s, p, rng, now);
+
+    case 'continue':
+      return cont(s, rng, now);
   }
-  s.inputs[playerId] = input;
-  tick(s, rng, now);
+  return 'Unknown action.';
+}
+
+function store(s: GameState, p: Player, input: Input): null {
+  s.inputs[p.id] = input;
   return null;
+}
+
+function reveal(s: GameState, p: Player): string | null {
+  const ph = s.phase;
+  if (ph.type === 'voteReveal') {
+    if (ph.done || ph.revealed) return 'Already revealed.';
+    if (!canControl(s, ph.votes[ph.cursor].voter, p.id)) return "It's not your turn.";
+    ph.revealed = true;
+    return null;
+  }
+  if (ph.type === 'banishReveal') {
+    if (ph.revealed) return 'Already revealed.';
+    if (!canControl(s, ph.playerId, p.id)) return 'Only the banished player can reveal their role.';
+    ph.revealed = true;
+    const b = s.players[ph.playerId];
+    if (!ph.hidden) b.revealedRole = b.role;
+    return null;
+  }
+  if (ph.type === 'finalReveal') {
+    if (ph.done || ph.revealed) return 'Already revealed.';
+    if (!canControl(s, ph.order[ph.cursor].player, p.id)) return "It's not your turn.";
+    ph.revealed = true;
+    return null;
+  }
+  return 'Nothing to reveal.';
+}
+
+function next(s: GameState, p: Player, rng: Rng, now: number): string | null {
+  const ph = s.phase;
+  if (ph.type === 'voteReveal') {
+    if (ph.done || !ph.revealed) return 'Reveal the vote first.';
+    if (!canControl(s, ph.votes[ph.cursor].voter, p.id)) return "It's not your turn.";
+    ph.cursor++;
+    ph.revealed = false;
+    if (ph.cursor >= ph.votes.length) ph.done = true;
+    return null;
+  }
+  if (ph.type === 'finalReveal') {
+    if (ph.done || !ph.revealed) return 'Reveal first.';
+    if (!canControl(s, ph.order[ph.cursor].player, p.id)) return "It's not your turn.";
+    ph.cursor++;
+    ph.revealed = false;
+    if (ph.cursor >= ph.order.length) ph.done = true;
+    return null;
+  }
+  if (ph.type === 'mission' && ph.mission.type === 'quiz') {
+    const m = ph.mission;
+    if (!m.revealed) return 'Not everyone has answered yet.';
+    const secret = s.missionSecret as Extract<MissionSecret, { type: 'quiz' }>;
+    if (m.index + 1 >= m.total) {
+      const success = m.score >= QUIZ_PASS;
+      finishMission(s, rng, now, success, `The group got ${m.score} of ${m.total} right${success ? '' : ` (needed ${QUIZ_PASS})`}.`);
+      return null;
+    }
+    m.index++;
+    const q = secret.questions[m.index];
+    m.question = { q: q.q, options: q.options };
+    m.revealed = null;
+    s.inputs = {};
+    return null;
+  }
+  return 'Nothing to move on from.';
+}
+
+function cont(s: GameState, rng: Rng, now: number): string | null {
+  const ph = s.phase;
+  switch (ph.type) {
+    case 'missionResult':
+      setPhase(s, now, { type: 'discussion', day: ph.day });
+      return null;
+    case 'voteReveal':
+      if (!ph.done) return 'Not everyone has revealed their vote yet.';
+      if (ph.banished == null) openVote(s, now, ph.tied, true);
+      else banish(s, now, ph.banished);
+      return null;
+    case 'banishReveal':
+      if (!ph.revealed) return 'Waiting for the banished player to reveal their role.';
+      afterBanishment(s, now, rng);
+      return null;
+    case 'finalVoteResult':
+      if (ph.unanimous) finalReveal(s, rng, now);
+      else setPhase(s, now, { type: 'discussion', day: ph.day });
+      return null;
+    case 'finalReveal':
+      if (!ph.done) return 'Not everyone has revealed yet.';
+      finish(s, now);
+      return null;
+  }
+  return 'Nothing to continue.';
 }
 
 export function traitorChat(s: GameState, playerId: string, text: string, now: number): string | null {
@@ -210,39 +407,44 @@ export function traitorChat(s: GameState, playerId: string, text: string, now: n
   return null;
 }
 
-// ---------- phase progression ----------
+// ---------- automatic progression ----------
 
-/** Advance the game if the current phase is complete. Returns true if anything changed. */
+/** Move the game on if the current step is complete. Returns true if anything changed. */
 export function tick(s: GameState, rng: Rng, now: number): boolean {
   let changed = false;
-  // A transition can complete the next phase immediately (e.g. nobody active), so loop a little.
-  for (let i = 0; i < 10 && isComplete(s, now); i++) {
-    advance(s, rng, now);
+  for (let i = 0; i < 10; i++) {
+    const before = s.phase.id;
+    let stepped = false;
+    if (s.phase.type === 'mission') stepped = progressMission(s, rng, now);
+    if (s.phase.id === before && isComplete(s)) {
+      advance(s, rng, now);
+      stepped = true;
+    }
+    if (!stepped) break;
     changed = true;
   }
   return changed;
 }
 
-function isComplete(s: GameState, now: number): boolean {
-  const ph = s.phase;
-  if (ph.type === 'lobby' || ph.type === 'over') return false;
-  if (ph.deadline != null && now >= ph.deadline) return true;
-  switch (ph.type) {
+function isComplete(s: GameState): boolean {
+  switch (s.phase.type) {
     case 'roleReveal':
-    case 'mission':
+    case 'missionBriefing':
     case 'discussion':
+    case 'breakfast':
     case 'vote':
     case 'finalVote':
       return allActiveSubmitted(s);
     case 'night':
       return allActiveSubmitted(s) && traitorsAgree(s);
     default:
-      return false; // reveals only end on their timer
+      return false;
   }
 }
 
 function traitorsAgree(s: GameState): boolean {
-  const picks = aliveWithRole(s, 'traitor').map((t) => (s.inputs[t.id] as { target?: string } | undefined)?.target);
+  const present = aliveWithRole(s, 'traitor').filter((t) => t.connected || t.bot);
+  const picks = present.map((t) => (s.inputs[t.id] as { target?: string } | undefined)?.target);
   return picks.every((x) => x && x === picks[0]);
 }
 
@@ -251,45 +453,38 @@ function advance(s: GameState, rng: Rng, now: number) {
   const day = ph.day;
   switch (ph.type) {
     case 'roleReveal':
-      return setPhase(s, now, { type: 'mission', day, duration: secs(s, 'mission') });
-    case 'mission':
-      return setPhase(s, now, { type: 'discussion', day, duration: secs(s, 'discussion') });
+      return briefMission(s, rng, now, day);
+    case 'missionBriefing':
+      return startMission(s, rng, now, ph.mission);
     case 'discussion':
       return openVote(s, now, alive(s).map((p) => p.id), false);
     case 'vote':
       return resolveVote(s, rng, now, ph.candidates, ph.runoff);
-    case 'voteReveal':
-      if (ph.banished == null) return openVote(s, now, ph.tied, true);
-      return banish(s, now, ph.banished);
-    case 'banishReveal':
-      return afterBanishment(s, now, rng);
     case 'night':
       return resolveNight(s, rng, now);
     case 'breakfast':
-      return setPhase(s, now, { type: 'mission', day: day + 1, duration: secs(s, 'mission') });
+      return briefMission(s, rng, now, day); // breakfast already starts the new day
     case 'finalVote':
       return resolveFinalVote(s, now);
-    case 'finalVoteResult':
-      if (ph.unanimous) return finalReveal(s, rng, now);
-      return setPhase(s, now, { type: 'discussion', day, duration: secs(s, 'discussion') });
-    case 'finalReveal':
-      return finish(s, now);
   }
 }
 
+// ---------- Round Table ----------
+
 function openVote(s: GameState, now: number, candidates: string[], runoff: boolean) {
-  setPhase(s, now, { type: 'vote', day: s.phase.day, candidates, runoff, duration: secs(s, 'vote') });
+  setPhase(s, now, { type: 'vote', day: s.phase.day, candidates, runoff });
 }
 
 function resolveVote(s: GameState, rng: Rng, now: number, candidates: string[], runoff: boolean) {
-  const votes: Vote[] = alive(s).map((p) => ({
-    voter: p.id,
-    target: (s.inputs[p.id] as { target?: string } | undefined)?.target ?? null,
-  }));
+  const voters = alive(s).map((p) => p.id);
+  const target = (id: string) => (s.inputs[id] as { target?: string } | undefined)?.target;
+  const votes: Vote[] = aroundTheTable(s, voters.filter((id) => target(id)), rng).map((voter) => ({ voter, target: target(voter)! }));
+  const abstained = voters.filter((id) => !target(id));
   const tally: Record<string, number> = {};
-  for (const v of votes) if (v.target) tally[v.target] = (tally[v.target] ?? 0) + 1;
+  for (const v of votes) tally[v.target] = (tally[v.target] ?? 0) + 1;
   const max = Math.max(0, ...Object.values(tally));
   let tied = max === 0 ? [...candidates] : Object.keys(tally).filter((id) => tally[id] === max);
+  tied = s.order.filter((id) => tied.includes(id));
   let banished: string | null = null;
   let randomPick = false;
   if (tied.length === 1) banished = tied[0];
@@ -297,21 +492,19 @@ function resolveVote(s: GameState, rng: Rng, now: number, candidates: string[], 
     banished = pick(tied, rng);
     randomPick = true;
   }
-  tied = s.order.filter((id) => tied.includes(id));
-  const stepMs = steps(s).voteReveal;
-  // Show the votes that were cast; non-voters at the end.
-  const ordered = [...shuffle(votes.filter((v) => v.target), rng), ...votes.filter((v) => !v.target)];
   setPhase(s, now, {
     type: 'voteReveal',
     day: s.phase.day,
-    votes: ordered,
+    votes,
+    abstained,
+    cursor: 0,
+    revealed: false,
+    done: votes.length === 0,
     tally,
     tied,
     banished,
     runoff,
     randomPick,
-    stepMs,
-    duration: ordered.length * stepMs + steps(s).tail,
   });
 }
 
@@ -320,9 +513,8 @@ function banish(s: GameState, now: number, id: string) {
   p.alive = false;
   p.out = { how: 'banished', day: s.phase.day };
   const hidden = s.endgame && s.settings.hideEndgameRoles;
-  p.revealedRole = hidden ? null : p.role;
   s.log.push({ day: s.phase.day, kind: 'banished', player: id });
-  setPhase(s, now, { type: 'banishReveal', day: s.phase.day, playerId: id, role: p.revealedRole, duration: secs(s, 'banishReveal') });
+  setPhase(s, now, { type: 'banishReveal', day: s.phase.day, playerId: id, role: p.role, hidden, revealed: false });
 }
 
 function afterBanishment(s: GameState, now: number, rng: Rng) {
@@ -332,20 +524,22 @@ function afterBanishment(s: GameState, now: number, rng: Rng) {
   if (faithful === 0) return finalReveal(s, rng, now);
   if (s.endgame) {
     if (n <= 2) return finalReveal(s, rng, now);
-    return setPhase(s, now, { type: 'finalVote', day: s.phase.day, duration: secs(s, 'finalVote') });
+    return setPhase(s, now, { type: 'finalVote', day: s.phase.day });
   }
-  // TODO (milestone 5): secretly recruit a replacement Traitor instead of ending.
+  // TODO: secretly recruit a replacement Traitor instead of ending.
   if (traitors === 0) return finalReveal(s, rng, now);
   if (n <= endgameAt(s)) {
     s.endgame = true;
-    return setPhase(s, now, { type: 'finalVote', day: s.phase.day, duration: secs(s, 'finalVote') });
+    return setPhase(s, now, { type: 'finalVote', day: s.phase.day });
   }
-  setPhase(s, now, { type: 'night', day: s.phase.day, duration: secs(s, 'night') });
+  setPhase(s, now, { type: 'night', day: s.phase.day });
 }
 
 function endgameAt(s: GameState): number {
   return s.settings.endgameAt ?? defaultEndgameAt(s.order.length);
 }
+
+// ---------- night and breakfast ----------
 
 function resolveNight(s: GameState, rng: Rng, now: number) {
   const traitors = aliveWithRole(s, 'traitor');
@@ -355,7 +549,7 @@ function resolveNight(s: GameState, rng: Rng, now: number) {
     .filter((x): x is string => !!x && s.players[x]?.alive && s.players[x].role === 'faithful');
 
   let target: string | null = null;
-  if (picks.length) target = pick(picks, rng); // agreed picks are all identical anyway
+  if (picks.length) target = pick(picks, rng);
   else if (faithful.length) target = pick(faithful, rng).id;
 
   for (const f of faithful) {
@@ -373,41 +567,235 @@ function resolveNight(s: GameState, rng: Rng, now: number) {
   } else {
     s.log.push({ day: s.phase.day + 1, kind: 'noMurder' });
   }
-  for (const p of Object.values(s.players)) p.shield = false; // shields last one night
+  for (const p of Object.values(s.players)) p.shield = false; // a Shield lasts one night
 
   const arrivals = shuffle(alive(s).map((p) => p.id), rng);
-  const stepMs = steps(s).breakfast;
-  setPhase(s, now, {
-    type: 'breakfast',
-    day: s.phase.day + 1,
-    arrivals,
-    murdered,
-    stepMs,
-    duration: (arrivals.length + 2) * stepMs + steps(s).tail,
-  });
+  setPhase(s, now, { type: 'breakfast', day: s.phase.day + 1, arrivals, murdered, stepMs: pace(s).breakfastStep });
 }
+
+// ---------- endgame ----------
 
 function resolveFinalVote(s: GameState, now: number) {
   const choices = alive(s).map((p) => ({
     player: p.id,
-    // Anyone who doesn't choose in time counts as wanting to end.
+    // Anyone who wasn't there to choose counts as wanting to end.
     choice: ((s.inputs[p.id] as { choice?: FinalChoice } | undefined)?.choice ?? 'end') as FinalChoice,
   }));
   const unanimous = choices.every((c) => c.choice === 'end');
-  setPhase(s, now, { type: 'finalVoteResult', day: s.phase.day, choices, unanimous, duration: secs(s, 'finalVoteResult') });
+  setPhase(s, now, { type: 'finalVoteResult', day: s.phase.day, choices, unanimous });
 }
 
 function finalReveal(s: GameState, rng: Rng, now: number) {
-  const order = shuffle(alive(s), rng).map((p) => ({ player: p.id, role: p.role as Role }));
-  const stepMs = steps(s).finalReveal;
-  setPhase(s, now, { type: 'finalReveal', day: s.phase.day, order, stepMs, duration: order.length * stepMs + steps(s).tail });
+  const order = aroundTheTable(s, alive(s).map((p) => p.id), rng).map((id) => ({ player: id, role: s.players[id].role }));
+  setPhase(s, now, { type: 'finalReveal', day: s.phase.day, order, cursor: 0, revealed: false, done: order.length === 0 });
 }
 
 function finish(s: GameState, now: number) {
   const traitors = aliveWithRole(s, 'traitor');
   const winner = traitors.length ? 'traitors' : 'faithful';
   const winners = (traitors.length ? traitors : aliveWithRole(s, 'faithful')).map((p) => p.id);
-  setPhase(s, now, { type: 'over', day: s.phase.day, winner, winners, duration: null });
+  setPhase(s, now, { type: 'over', day: s.phase.day, winner, winners });
+}
+
+// ---------- missions ----------
+
+const OBJECTIVES: Record<MissionType, Objective[]> = {
+  envelopes: [
+    { id: 'traitorOnCleanTeam', text: 'Get a Traitor onto the team, and make sure nobody sabotages.' },
+    { id: 'exactlyOneSabotage', text: 'Make sure exactly one envelope is sabotaged.' },
+  ],
+  vault: [
+    { id: 'firstAttemptFails', text: 'Make sure the first attempt at the code is wrong.' },
+    { id: 'lastAttemptOpens', text: 'Let the Vault open, but only on the final attempt.' },
+  ],
+  hold: [{ id: 'failLate', text: "Make it fail, but don't let go too early. The longer you wait, the better." }],
+  quiz: [
+    { id: 'q3Wrong', text: 'Make the group get question 3 wrong.' },
+    { id: 'exactlyThree', text: 'Make the group score exactly 3. Just enough to pass.' },
+  ],
+};
+
+function briefMission(s: GameState, rng: Rng, now: number, day: number) {
+  if (!s.missionDeck.length) {
+    let deck = shuffle(MISSION_TYPES, rng);
+    if (deck[0] === s.lastMission) deck = [...deck.slice(1), deck[0]];
+    s.missionDeck = deck;
+  }
+  const mission = s.missionDeck.shift()!;
+  s.lastMission = mission;
+  s.objective = rng() < 0.5 ? pick(OBJECTIVES[mission], rng) : null;
+  s.objectiveAchieved = null;
+  s.missionSecret = null;
+  setPhase(s, now, { type: 'missionBriefing', day, mission });
+}
+
+function startMission(s: GameState, rng: Rng, now: number, type: MissionType) {
+  const living = alive(s).map((p) => p.id);
+  const n = living.length;
+  let mission: MissionPublic;
+  switch (type) {
+    case 'envelopes': {
+      const teamSize = Math.min(n - 1, n <= 6 ? 2 : n <= 9 ? 3 : 4);
+      mission = { type, step: 'team', leader: pick(living, rng), teamSize, team: [] };
+      s.missionSecret = { type };
+      break;
+    }
+    case 'vault': {
+      const length = n >= 10 ? 5 : 4;
+      const code = Array.from({ length }, () => Math.floor(rng() * 10));
+      const holders: string[][] = Array.from({ length }, () => []);
+      shuffle(living, rng).forEach((id, i) => holders[i % length].push(id));
+      mission = { type, length, keyholder: pick(living, rng), maxAttempts: VAULT_ATTEMPTS, attempts: [] };
+      s.missionSecret = { type, code, holders };
+      break;
+    }
+    case 'hold': {
+      const target = pace(s).holdMin + Math.floor(rng() * pace(s).holdSpread);
+      mission = { type, holdingCount: 0, needed: active(s).length, startedAt: null };
+      s.missionSecret = { type, holding: [], target, releasedAt: null };
+      break;
+    }
+    case 'quiz': {
+      let pool = QUESTIONS.map((_, i) => i).filter((i) => !s.usedQuestions.includes(i));
+      if (pool.length < QUIZ_LENGTH) {
+        s.usedQuestions = [];
+        pool = QUESTIONS.map((_, i) => i);
+      }
+      const chosen = shuffle(pool, rng).slice(0, QUIZ_LENGTH);
+      s.usedQuestions.push(...chosen);
+      // Shuffle each question's options so the answer isn't always in the same place.
+      const questions = chosen.map((i) => {
+        const q = QUESTIONS[i];
+        const order = shuffle([0, 1, 2, 3], rng);
+        return { q: q.q, options: order.map((o) => q.options[o]), answer: order.indexOf(q.answer) };
+      });
+      mission = {
+        type,
+        index: 0,
+        total: questions.length,
+        question: { q: questions[0].q, options: questions[0].options },
+        revealed: null,
+        score: 0,
+      };
+      s.missionSecret = { type, questions, results: [] };
+      break;
+    }
+  }
+  setPhase(s, now, { type: 'mission', day: s.phase.day, mission });
+}
+
+/** Mission steps that happen automatically. Returns true if anything changed. */
+function progressMission(s: GameState, rng: Rng, now: number): boolean {
+  const ph = s.phase;
+  if (ph.type !== 'mission') return false;
+  const m = ph.mission;
+  const secret = s.missionSecret;
+
+  if (m.type === 'envelopes' && m.step === 'envelopes' && allSubmitted(s, m.team)) {
+    const sabotages = m.team.filter((id) => (s.inputs[id] as { choice?: string } | undefined)?.choice === 'sabotage').length;
+    finishMission(
+      s,
+      rng,
+      now,
+      sabotages === 0,
+      sabotages === 0 ? 'Every envelope said Succeed.' : `${sabotages} envelope${sabotages === 1 ? ' was' : 's were'} sabotaged.`,
+      { sabotages },
+    );
+    return true;
+  }
+
+  if (m.type === 'vault') {
+    const last = m.attempts[m.attempts.length - 1];
+    if (last?.correct.every(Boolean)) {
+      finishMission(s, rng, now, true, `The Vault opened on attempt ${m.attempts.length} of ${m.maxAttempts}.`);
+      return true;
+    }
+    if (m.attempts.length >= m.maxAttempts) {
+      const code = (secret as Extract<MissionSecret, { type: 'vault' }>).code.join('');
+      finishMission(s, rng, now, false, `The Vault stayed locked. The code was ${code}.`);
+      return true;
+    }
+  }
+
+  if (m.type === 'hold' && secret?.type === 'hold') {
+    const waitingFor = active(s).map((p) => p.id);
+    m.needed = waitingFor.length;
+    if (m.startedAt == null) {
+      if (waitingFor.length > 0 && waitingFor.every((id) => secret.holding.includes(id))) {
+        m.startedAt = now;
+        return true;
+      }
+      return false;
+    }
+    if (secret.releasedAt != null) {
+      finishMission(s, rng, now, false, `Someone let go after ${formatSeconds(secret.releasedAt)}.`);
+      return true;
+    }
+    if (now - m.startedAt >= secret.target) {
+      finishMission(s, rng, now, true, `Everyone held on for ${formatSeconds(secret.target)}.`);
+      return true;
+    }
+  }
+
+  if (m.type === 'quiz' && !m.revealed && secret?.type === 'quiz' && allActiveSubmitted(s)) {
+    const q = secret.questions[m.index];
+    const answers: Record<string, number> = {};
+    for (const p of alive(s)) {
+      const a = s.inputs[p.id];
+      if (a?.kind === 'answer') answers[p.id] = a.option;
+    }
+    const counts = [0, 0, 0, 0];
+    for (const a of Object.values(answers)) counts[a]++;
+    const max = Math.max(...counts);
+    const top = counts.map((c, i) => (c === max && max > 0 ? i : -1)).filter((i) => i >= 0);
+    const majority = top.length ? pick(top, rng) : null;
+    const groupCorrect = majority === q.answer;
+    secret.results.push(groupCorrect);
+    if (groupCorrect) m.score++;
+    m.revealed = { answers, majority, correct: q.answer, groupCorrect, randomTieBreak: top.length > 1 };
+    return true;
+  }
+  return false;
+}
+
+function formatSeconds(ms: number) {
+  const sec = Math.floor(ms / 1000);
+  return `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
+}
+
+function finishMission(s: GameState, rng: Rng, now: number, success: boolean, summary: string, extra: { sabotages?: number } = {}) {
+  const ph = s.phase;
+  if (ph.type !== 'mission') return;
+  const m = ph.mission;
+  const secret = s.missionSecret;
+  let achieved = false;
+  switch (s.objective?.id) {
+    case 'traitorOnCleanTeam':
+      achieved = m.type === 'envelopes' && m.team.some((id) => s.players[id].role === 'traitor') && extra.sabotages === 0;
+      break;
+    case 'exactlyOneSabotage':
+      achieved = extra.sabotages === 1;
+      break;
+    case 'firstAttemptFails':
+      achieved = m.type === 'vault' && !!m.attempts[0] && !m.attempts[0].correct.every(Boolean);
+      break;
+    case 'lastAttemptOpens':
+      achieved = m.type === 'vault' && success && m.attempts.length === m.maxAttempts;
+      break;
+    case 'failLate':
+      achieved = secret?.type === 'hold' && secret.releasedAt != null && secret.releasedAt >= pace(s).holdObjective;
+      break;
+    case 'q3Wrong':
+      achieved = secret?.type === 'quiz' && secret.results[2] === false;
+      break;
+    case 'exactlyThree':
+      achieved = m.type === 'quiz' && m.score === 3;
+      break;
+  }
+  s.objectiveAchieved = s.objective ? achieved : null;
+  const shieldGiven = success && !achieved;
+  if (shieldGiven) pick(alive(s), rng).shield = true;
+  setPhase(s, now, { type: 'missionResult', day: ph.day, mission: m.type, success, shieldGiven, summary });
 }
 
 // ---------- per-player view ----------
@@ -420,7 +808,7 @@ export function viewFor(s: GameState, playerId: string | null): View {
   const view: View = {
     code: s.code,
     settings: s.settings,
-    phase: s.phase,
+    phase: publicPhase(s),
     endgame: s.endgame,
     players: s.order.map((id) => {
       const p = s.players[id];
@@ -441,24 +829,77 @@ export function viewFor(s: GameState, playerId: string | null): View {
       : null,
   };
 
+  const ph = s.phase;
+  const secret = s.missionSecret;
+  if (me && view.me && ph.type === 'mission') {
+    if (secret?.type === 'vault' && secret.holders.some((ids) => ids.includes(me.id))) {
+      view.me.vaultDigits = secret.holders
+        .map((ids, position) => ({ ids, position }))
+        .filter((h) => h.ids.includes(me.id))
+        .map(({ position }) => {
+          const digit = secret.code[position];
+          // Traitors get a believable wrong digit they could give out instead.
+          const fake = isTraitor ? (digit + 1 + (hashStr(me.id + position + s.phase.id) % 9)) % 10 : undefined;
+          return { position, digit, fake };
+        });
+    }
+    if (secret?.type === 'hold') view.me.holding = secret.holding.includes(me.id);
+  }
+
   if (isTraitor) {
     const team = s.order.filter((id) => s.players[id].role === 'traitor');
     const picks: Record<string, string> = {};
-    if (s.phase.type === 'night') {
+    if (ph.type === 'night') {
       for (const id of team) {
         const inp = s.inputs[id];
         if (inp?.kind === 'night') picks[id] = inp.target;
       }
     }
-    view.traitor = { team, picks, chat: s.traitorChat };
+    view.traitor = {
+      team,
+      picks,
+      chat: s.traitorChat,
+      objective: s.objective ? { ...s.objective, achieved: s.objectiveAchieved } : null,
+    };
+    if (ph.type === 'mission' && ph.mission.type === 'quiz' && secret?.type === 'quiz') {
+      view.traitor.quizAnswer = secret.questions[ph.mission.index].answer;
+    }
   }
   if (over) view.suspicions = s.suspicions;
   return view;
 }
 
-/** When the server should next call tick() (null = no timer running). */
-export function nextDeadline(s: GameState): number | null {
-  return s.phase.deadline;
+/** The phase with anything not yet revealed taken out. */
+function publicPhase(s: GameState): Phase {
+  const ph = s.phase;
+  if (ph.type === 'voteReveal' && !ph.done) {
+    const shown = ph.cursor + (ph.revealed ? 1 : 0);
+    return {
+      ...ph,
+      votes: ph.votes.map((v, i) => (i < shown ? v : { voter: v.voter, target: '' })),
+      tally: {},
+      tied: [],
+      banished: null,
+      randomPick: false,
+    };
+  }
+  if (ph.type === 'banishReveal' && (!ph.revealed || ph.hidden)) return { ...ph, role: null };
+  if (ph.type === 'finalReveal') {
+    const shown = ph.cursor + (ph.revealed ? 1 : 0);
+    return { ...ph, order: ph.order.map((o, i) => (i < shown ? o : { player: o.player, role: null })) };
+  }
+  return ph;
+}
+
+function hashStr(str: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < str.length; i++) h = Math.imul(h ^ str.charCodeAt(i), 16777619);
+  return h >>> 0;
+}
+
+/** When a phone should nudge the server even if nobody acts (null = no need). */
+export function needsTicking(s: GameState): boolean {
+  return s.phase.type === 'mission' && s.phase.mission.type === 'hold' && s.phase.mission.startedAt != null;
 }
 
 // ---------- presence ----------
@@ -473,55 +914,128 @@ export function applyPresence(s: GameState, presence: Record<string, boolean>) {
 
 // ---------- bots (for testing with fewer real people) ----------
 
-function hash(str: string): number {
-  let h = 2166136261;
-  for (let i = 0; i < str.length; i++) h = Math.imul(h ^ str.charCodeAt(i), 16777619);
-  return h >>> 0;
-}
-
 /** Let any bot whose "thinking time" has passed make its move. Returns true if anything changed. */
 export function runBots(s: GameState, rng: Rng, now: number): boolean {
   let changed = false;
-  for (let i = 0; i < 40; i++) {
-    const phaseId = s.phase.id;
-    const bot = alive(s).find((p) => {
-      if (!p.bot || s.inputs[p.id]) return false;
-      const delay = (s.settings.quick ? 500 : 1500) + (hash(p.id + phaseId) % (s.settings.quick ? 2500 : 6000));
-      return now >= s.phase.startedAt + delay && botInput(s, p, rng) != null;
-    });
-    if (!bot) break;
-    act(s, bot.id, botInput(s, bot, rng)!, rng, now);
+  for (let i = 0; i < 60; i++) {
+    const move = nextBotMove(s, rng, now);
+    if (!move) break;
+    if (act(s, move.bot, move.input, rng, now)) break; // error: stop rather than loop
     changed = true;
   }
   return changed;
 }
 
-function botInput(s: GameState, bot: Player, rng: Rng): Input | null {
+function botReady(s: GameState, botId: string, now: number, slow = 1): boolean {
+  const { botMin, botSpread } = pace(s);
+  const delay = (botMin + (hashStr(botId + s.phase.id + s.lastChange) % botSpread)) * slow;
+  return now >= s.lastChange + delay;
+}
+
+function nextBotMove(s: GameState, rng: Rng, now: number): { bot: string; input: Input } | null {
+  const ph = s.phase;
+  const bots = alive(s).filter((p) => p.bot);
+  const humansHere = s.order.some((id) => !s.players[id].bot && s.players[id].connected);
+  const anyBot = s.order.map((id) => s.players[id]).find((p) => p.bot);
+
+  // Turn-based reveals where it's a bot's turn.
+  const speaker =
+    ph.type === 'voteReveal' && !ph.done
+      ? ph.votes[ph.cursor].voter
+      : ph.type === 'finalReveal' && !ph.done
+        ? ph.order[ph.cursor].player
+        : ph.type === 'banishReveal' && !ph.revealed
+          ? ph.playerId
+          : null;
+  if (speaker && s.players[speaker].bot && botReady(s, speaker, now, 1.5)) {
+    const revealed = 'revealed' in ph && ph.revealed;
+    return { bot: speaker, input: { kind: revealed ? 'next' : 'reveal' } };
+  }
+
+  // With no humans around (simulations), bots also press Continue.
+  if (!humansHere && anyBot && botReady(s, anyBot.id, now)) {
+    const canContinue =
+      ph.type === 'missionResult' ||
+      ph.type === 'finalVoteResult' ||
+      (ph.type === 'voteReveal' && ph.done) ||
+      (ph.type === 'banishReveal' && ph.revealed) ||
+      (ph.type === 'finalReveal' && ph.done);
+    if (canContinue) return { bot: anyBot.id, input: { kind: 'continue' } };
+    if (ph.type === 'mission' && ph.mission.type === 'quiz' && ph.mission.revealed) return { bot: anyBot.id, input: { kind: 'next' } };
+  }
+
+  for (const bot of bots) {
+    if (!botReady(s, bot.id, now)) continue;
+    const input = botInput(s, bot, rng, now);
+    if (input) return { bot: bot.id, input };
+  }
+  return null;
+}
+
+function botInput(s: GameState, bot: Player, rng: Rng, now: number): Input | null {
   const ph = s.phase;
   const others = alive(s).filter((p) => p.id !== bot.id);
+  const traitor = bot.role === 'traitor';
+  const has = !!s.inputs[bot.id];
   switch (ph.type) {
     case 'roleReveal':
-    case 'mission':
+    case 'missionBriefing':
     case 'discussion':
-      return { kind: 'ready' };
+    case 'breakfast':
+      return has ? null : { kind: 'ready' };
     case 'vote': {
+      if (has) return null;
       const c = ph.candidates.filter((id) => id !== bot.id);
       return c.length ? { kind: 'vote', target: pick(c, rng) } : null;
     }
     case 'night': {
-      if (bot.role === 'traitor') {
+      if (traitor) {
         // Go along with a fellow Traitor's pick if there is one.
         const existing = aliveWithRole(s, 'traitor')
+          .filter((t) => t.id !== bot.id)
           .map((t) => s.inputs[t.id])
           .find((x): x is { kind: 'night'; target: string } => x?.kind === 'night');
-        if (existing) return { kind: 'night', target: existing.target };
+        const mine = s.inputs[bot.id] as { target?: string } | undefined;
+        if (existing && mine?.target !== existing.target) return { kind: 'night', target: existing.target };
+        if (has) return null;
         const targets = others.filter((p) => p.role !== 'traitor');
         return targets.length ? { kind: 'night', target: pick(targets, rng).id } : null;
       }
-      return others.length ? { kind: 'night', target: pick(others, rng).id } : null;
+      return has || !others.length ? null : { kind: 'night', target: pick(others, rng).id };
     }
     case 'finalVote':
-      return { kind: 'final', choice: rng() < 0.7 ? 'end' : 'banish' };
+      return has ? null : { kind: 'final', choice: rng() < 0.7 ? 'end' : 'banish' };
+    case 'mission': {
+      const m = ph.mission;
+      const secret = s.missionSecret;
+      if (m.type === 'envelopes') {
+        if (m.step === 'team' && m.leader === bot.id) {
+          return { kind: 'team', ids: shuffle(alive(s).map((p) => p.id), rng).slice(0, m.teamSize) };
+        }
+        if (m.step === 'envelopes' && m.team.includes(bot.id) && !has) {
+          return { kind: 'envelope', choice: traitor && rng() < 0.5 ? 'sabotage' : 'succeed' };
+        }
+      }
+      if (m.type === 'vault' && m.keyholder === bot.id && secret?.type === 'vault') {
+        const code = secret.code.map((d) => (rng() < 0.85 ? d : Math.floor(rng() * 10)));
+        return { kind: 'vaultCode', code };
+      }
+      if (m.type === 'hold' && secret?.type === 'hold') {
+        const holding = secret.holding.includes(bot.id);
+        if (!holding && m.startedAt == null) return { kind: 'hold', down: true };
+        // Some Traitor bots let go partway through.
+        if (holding && traitor && m.startedAt != null && hashStr(bot.id + ph.id) % 2 === 0) {
+          const letGoAt = m.startedAt + (hashStr(bot.id) % Math.max(1, secret.target));
+          if (now >= letGoAt) return { kind: 'hold', down: false };
+        }
+      }
+      if (m.type === 'quiz' && !m.revealed && !has && secret?.type === 'quiz') {
+        const right = secret.questions[m.index].answer;
+        const correct = traitor ? rng() < 0.4 : rng() < 0.75;
+        return { kind: 'answer', option: correct ? right : (right + 1 + Math.floor(rng() * 3)) % 4 };
+      }
+      return null;
+    }
     default:
       return null;
   }

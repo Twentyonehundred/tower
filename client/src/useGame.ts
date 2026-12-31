@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { onDisconnect, onValue, ref, set } from 'firebase/database';
 import { call, db } from './firebase.ts';
 import type { View } from '../../shared/types.ts';
@@ -53,8 +53,20 @@ export function useRoom(code: string | null, uid: string | null): { view: View |
     return onValue(ref(db, `rooms/${code}/views/${uid}`), (s) => setMine(s.exists() ? JSON.parse(s.val()) : null));
   }, [code, uid]);
 
+  // Live presence, so "away" is accurate between game actions.
+  const [presence, setPresence] = useState<Record<string, boolean> | null>(null);
+  useEffect(() => {
+    setPresence(null);
+    if (!code || !uid) return;
+    return onValue(ref(db, `presence/${code}`), (s) => setPresence(s.val() ?? {}), () => setPresence(null));
+  }, [code, uid]);
+
   // Use my view unless the public one is newer (e.g. I was just removed from the lobby).
-  const view = mine && (!pub || mine.phase.id >= pub.phase.id) ? mine : pub;
+  const base = mine && (!pub || mine.phase.id >= pub.phase.id) ? mine : pub;
+  const view = useMemo(() => {
+    if (!base || !presence) return base;
+    return { ...base, players: base.players.map((p) => (p.bot ? p : { ...p, connected: !!presence[p.id] })) };
+  }, [base, presence]);
   return { view, status };
 }
 
@@ -75,9 +87,13 @@ export function usePresence(code: string | null, uid: string | null, joined: boo
 }
 
 /**
- * Nothing runs on a server between requests, so phones nudge the game along:
- * any phone calls `tick` once a timer has run out, and one phone (the first
- * connected person) also ticks regularly while bots are waiting to move.
+ * Nothing runs on a server between requests, so phones nudge the game along
+ * with `tick` calls when something might have changed without anyone acting:
+ *  - Hold the Line is running (its hidden end time needs checking),
+ *  - bots are in the game (they move on their own),
+ *  - otherwise, now and then, so players who've gone away stop holding things up.
+ * One phone (the first connected person) does most of this; everyone else is
+ * a slower fallback in case that phone is asleep.
  */
 export function useTicker(view: View | null, offset: number) {
   const last = useRef(0);
@@ -88,19 +104,21 @@ export function useTicker(view: View | null, offset: number) {
     const t = setInterval(() => {
       const v = viewRef.current;
       if (!v || v.phase.type === 'lobby' || v.phase.type === 'over') return;
-      const now = Date.now() + offset;
-      const overdue = v.phase.deadline != null && now > v.phase.deadline + 200;
       const leader = v.players.find((p) => !p.bot && p.connected);
-      const botsWaiting =
-        !!v.me &&
-        leader?.id === v.me.id &&
-        v.players.some((p) => p.bot && p.alive && !v.submitted.includes(p.id));
-      const gap = Date.now() - last.current;
-      if ((overdue && gap > 1500) || (botsWaiting && gap > 1500)) {
+      const isLeader = !!v.me && leader?.id === v.me.id;
+      const holdRunning = v.phase.type === 'mission' && v.phase.mission.type === 'hold' && v.phase.mission.startedAt != null;
+      const bots = v.players.some((p) => p.bot);
+      const overdue = v.phase.deadline != null && Date.now() + offset > v.phase.deadline + 200;
+
+      let every = isLeader ? 8000 : 25000;
+      if (bots) every = isLeader ? 1200 : 10000;
+      if (holdRunning || overdue) every = isLeader ? 700 : 3000;
+
+      if (Date.now() - last.current >= every) {
         last.current = Date.now();
         call({ action: 'tick', code: v.code });
       }
-    }, 400);
+    }, 250);
     return () => clearInterval(t);
   }, [offset]);
 }

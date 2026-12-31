@@ -6,7 +6,7 @@ export interface Settings {
   traitors: number | null;
   /** null = automatic based on player count */
   endgameAt: number | null;
-  /** short timers for testing */
+  /** faster bots and animations, shorter Hold the Line, for testing */
   quick: boolean;
   /** banished players' roles stay hidden once the endgame starts */
   hideEndgameRoles: boolean;
@@ -30,10 +30,72 @@ export interface Player {
 
 export interface Vote {
   voter: string;
-  target: string | null;
+  target: string;
 }
 
 export type FinalChoice = 'end' | 'banish';
+export type MissionType = 'envelopes' | 'vault' | 'hold' | 'quiz';
+
+export interface QuizQuestion {
+  q: string;
+  options: string[];
+  /** index into options */
+  answer: number;
+}
+
+// ---------- missions: the public part lives in the phase ----------
+
+export type MissionPublic =
+  | {
+      type: 'envelopes';
+      step: 'team' | 'envelopes';
+      leader: string;
+      teamSize: number;
+      team: string[];
+    }
+  | {
+      type: 'vault';
+      length: number;
+      keyholder: string;
+      maxAttempts: number;
+      attempts: { code: number[]; correct: boolean[] }[];
+    }
+  | {
+      type: 'hold';
+      holdingCount: number;
+      needed: number;
+      /** when everyone was holding and the clock started */
+      startedAt: number | null;
+    }
+  | {
+      type: 'quiz';
+      index: number;
+      total: number;
+      question: { q: string; options: string[] };
+      /** filled in once everyone has answered */
+      revealed: null | {
+        answers: Record<string, number>;
+        majority: number | null;
+        correct: number;
+        groupCorrect: boolean;
+        randomTieBreak: boolean;
+      };
+      score: number;
+    };
+
+/** Secret mission data that never goes to phones directly. */
+export type MissionSecret =
+  | { type: 'envelopes' }
+  | { type: 'vault'; code: number[]; holders: string[][] }
+  | { type: 'hold'; holding: string[]; target: number; releasedAt: number | null }
+  | { type: 'quiz'; questions: QuizQuestion[]; results: boolean[] };
+
+export interface Objective {
+  id: string;
+  text: string;
+}
+
+// ---------- phases ----------
 
 interface PhaseBase {
   id: number;
@@ -46,35 +108,51 @@ export type Phase = PhaseBase &
   (
     | { type: 'lobby' }
     | { type: 'roleReveal' }
-    | { type: 'mission' }
+    | { type: 'missionBriefing'; mission: MissionType }
+    | { type: 'mission'; mission: MissionPublic }
+    | { type: 'missionResult'; mission: MissionType; success: boolean; shieldGiven: boolean; summary: string }
     | { type: 'discussion' }
     | { type: 'vote'; candidates: string[]; runoff: boolean }
     | {
         type: 'voteReveal';
+        /** in speaking order; targets after the cursor are hidden from phones */
         votes: Vote[];
+        abstained: string[];
+        cursor: number;
+        revealed: boolean;
+        done: boolean;
         tally: Record<string, number>;
         tied: string[];
         banished: string | null;
         runoff: boolean;
         randomPick: boolean;
-        stepMs: number;
       }
-    | { type: 'banishReveal'; playerId: string; role: Role | null }
+    | { type: 'banishReveal'; playerId: string; role: Role | null; hidden: boolean; revealed: boolean }
     | { type: 'night' }
     | { type: 'breakfast'; arrivals: string[]; murdered: string | null; stepMs: number }
     | { type: 'finalVote' }
     | { type: 'finalVoteResult'; choices: { player: string; choice: FinalChoice }[]; unanimous: boolean }
-    | { type: 'finalReveal'; order: { player: string; role: Role }[]; stepMs: number }
+    | { type: 'finalReveal'; order: { player: string; role: Role | null }[]; cursor: number; revealed: boolean; done: boolean }
     | { type: 'over'; winner: 'traitors' | 'faithful'; winners: string[] }
   );
 
 export type PhaseType = Phase['type'];
 
 export type Input =
+  // stored per player for the current phase
   | { kind: 'ready' }
   | { kind: 'vote'; target: string }
   | { kind: 'night'; target: string }
-  | { kind: 'final'; choice: FinalChoice };
+  | { kind: 'final'; choice: FinalChoice }
+  | { kind: 'envelope'; choice: 'succeed' | 'sabotage' }
+  | { kind: 'answer'; option: number }
+  // controls that move things along
+  | { kind: 'continue' }
+  | { kind: 'reveal' }
+  | { kind: 'next' }
+  | { kind: 'team'; ids: string[] }
+  | { kind: 'vaultCode'; code: number[] }
+  | { kind: 'hold'; down: boolean };
 
 export interface ChatMessage {
   from: string;
@@ -98,7 +176,7 @@ export interface GameState {
   code: string;
   settings: Settings;
   players: Record<string, Player>;
-  /** player ids in join order */
+  /** player ids in join order (treated as seating order) */
   order: string[];
   phase: Phase;
   inputs: Record<string, Input>;
@@ -107,6 +185,14 @@ export interface GameState {
   log: LogEntry[];
   suspicions: Suspicion[];
   nextPhaseId: number;
+  /** time of the last change, used for bot pacing */
+  lastChange: number;
+  missionDeck: MissionType[];
+  lastMission: MissionType | null;
+  usedQuestions: number[];
+  missionSecret: MissionSecret | null;
+  objective: Objective | null;
+  objectiveAchieved: boolean | null;
 }
 
 // ---------- what a single phone is allowed to see ----------
@@ -127,7 +213,7 @@ export interface View {
   phase: Phase;
   endgame: boolean;
   players: PublicPlayer[];
-  /** ids of players who have submitted an input this phase */
+  /** ids of players who have submitted an input this phase / step */
   submitted: string[];
   log: LogEntry[];
   me: null | {
@@ -137,12 +223,17 @@ export interface View {
     alive: boolean;
     shield: boolean;
     input: Input | null;
+    /** mission details only this player gets */
+    vaultDigits?: { position: number; digit: number; fake?: number }[];
+    holding?: boolean;
   };
   /** only present for Traitors */
   traitor?: {
     team: string[];
     picks: Record<string, string>;
     chat: ChatMessage[];
+    objective: (Objective & { achieved: boolean | null }) | null;
+    quizAnswer?: number;
   };
   /** only present when the game is over */
   suspicions?: Suspicion[];

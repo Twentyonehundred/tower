@@ -1,0 +1,547 @@
+import { useState } from 'react';
+import { MissionBriefing, MissionPlay, MissionResult } from './missions.tsx';
+import { Card, HoldToView, PlayerPicker, Progress, ReadyButton, RoleWord, Spotlight, alivePlayers, isMe, type Ctx } from './ui.tsx';
+
+export const PHASE_TITLES: Record<string, string> = {
+  roleReveal: 'Your role',
+  missionBriefing: 'Mission',
+  mission: 'Mission',
+  missionResult: 'Mission',
+  discussion: 'Round Table',
+  vote: 'Round Table',
+  voteReveal: 'Round Table',
+  banishReveal: 'Banishment',
+  night: 'Night',
+  breakfast: 'Breakfast',
+  finalVote: 'The final vote',
+  finalVoteResult: 'The final vote',
+  finalReveal: 'The final reveal',
+  over: 'Game over',
+};
+
+export function PhaseScreen({ ctx }: { ctx: Ctx }) {
+  switch (ctx.view.phase.type) {
+    case 'roleReveal':
+      return <RoleReveal ctx={ctx} />;
+    case 'missionBriefing':
+      return <MissionBriefing ctx={ctx} />;
+    case 'mission':
+      return <MissionPlay ctx={ctx} />;
+    case 'missionResult':
+      return <MissionResult ctx={ctx} />;
+    case 'discussion':
+      return <Discussion ctx={ctx} />;
+    case 'vote':
+      return <VoteScreen ctx={ctx} />;
+    case 'voteReveal':
+      return <VoteReveal ctx={ctx} />;
+    case 'banishReveal':
+      return <BanishReveal ctx={ctx} />;
+    case 'night':
+      return <Night ctx={ctx} />;
+    case 'breakfast':
+      return <Breakfast ctx={ctx} />;
+    case 'finalVote':
+      return <FinalVote ctx={ctx} />;
+    case 'finalVoteResult':
+      return <FinalVoteResult ctx={ctx} />;
+    case 'finalReveal':
+      return <FinalReveal ctx={ctx} />;
+    case 'over':
+      return <Over ctx={ctx} />;
+    default:
+      return null;
+  }
+}
+
+// ---------- role ----------
+
+function RoleReveal({ ctx }: { ctx: Ctx }) {
+  const { view, name } = ctx;
+  if (!view.me) return <Card>Players are looking at their roles…</Card>;
+  const traitor = view.me.role === 'traitor';
+  const fellow = view.traitor?.team.filter((id) => id !== view.me!.id) ?? [];
+  return (
+    <>
+      <Card className="center">
+        <p>Make sure nobody can see your screen, then hold the box.</p>
+        <HoldToView label="Hold to see your role" className="tall">
+          <div className="eyebrow">You are</div>
+          <RoleWord role={view.me.role} big />
+          {traitor ? (
+            <p>
+              {fellow.length ? <>Your fellow Traitors: <strong>{fellow.map(name).join(', ')}</strong>.</> : 'You are the only Traitor.'} Murder
+              the Faithful one by one, and don’t get caught.
+            </p>
+          ) : (
+            <p>Find the Traitors and banish them before they murder you all.</p>
+          )}
+        </HoldToView>
+        <p className="muted small">You can check your role again any time with the button at the top.</p>
+      </Card>
+      <Card>
+        <ReadyButton ctx={ctx} label="I know my role" />
+      </Card>
+    </>
+  );
+}
+
+// ---------- Round Table ----------
+
+function Discussion({ ctx }: { ctx: Ctx }) {
+  return (
+    <>
+      <Card className="center">
+        <div className="eyebrow">The Round Table</div>
+        <h2 className="title">Who do you suspect?</h2>
+        {ctx.view.endgame ? (
+          <p>Not everyone wanted to end the game, so there’s another banishment. Who do you still not trust?</p>
+        ) : (
+          <p>Talk it through: the mission, the votes, anything suspicious. Take as long as you need.</p>
+        )}
+      </Card>
+      <Card>
+        <ReadyButton ctx={ctx} label="I’m ready to vote" />
+      </Card>
+    </>
+  );
+}
+
+function VoteScreen({ ctx }: { ctx: Ctx }) {
+  const { view } = ctx;
+  const ph = view.phase;
+  if (ph.type !== 'vote') return null;
+  const me = view.me;
+  const selected = me?.input?.kind === 'vote' ? me.input.target : undefined;
+  return (
+    <Card>
+      <div className="eyebrow">{ph.runoff ? 'Tie! Vote again' : 'Secret vote'}</div>
+      {me?.alive ? (
+        <>
+          <p>
+            {ph.runoff ? 'Choose between the tied players.' : 'Who do you want to banish?'} Votes stay secret until you go round the table.
+          </p>
+          <PlayerPicker
+            ctx={ctx}
+            options={ph.candidates.filter((id) => id !== me.id)}
+            selected={selected}
+            onPick={(target) => ctx.act({ kind: 'vote', target })}
+          />
+          <p className="muted small">You can change your vote until everyone has voted.</p>
+        </>
+      ) : (
+        <p>Votes are being cast…</p>
+      )}
+      <Progress ctx={ctx} verb="voted" />
+    </Card>
+  );
+}
+
+function VoteReveal({ ctx }: { ctx: Ctx }) {
+  const { view, name } = ctx;
+  const ph = view.phase;
+  if (ph.type !== 'voteReveal') return null;
+  const speaker = ph.done ? null : ph.votes[ph.cursor];
+  const myTurn = !!speaker && isMe(ctx, speaker.voter);
+  const speakerAway = !!speaker && !view.players.find((p) => p.id === speaker.voter)?.connected;
+  const canPress = myTurn || (speakerAway && !!view.me);
+
+  // Live tally from what's been revealed.
+  const shown = ph.votes.slice(0, ph.done ? ph.votes.length : ph.cursor + (ph.revealed ? 1 : 0));
+  const tally: Record<string, number> = {};
+  for (const v of shown) tally[v.target] = (tally[v.target] ?? 0) + 1;
+  const max = Math.max(0, ...Object.values(tally));
+
+  return (
+    <>
+      {speaker && (
+        <Card className="center">
+          <Spotlight ctx={ctx} id={speaker.voter} caption={myTurn ? 'Your turn' : 'Now speaking'} />
+          {ph.revealed ? (
+            <div className="reveal-target fade-in">
+              voted for <strong>{isMe(ctx, speaker.target) ? 'You' : name(speaker.target)}</strong>
+            </div>
+          ) : (
+            <p className="muted">{myTurn ? 'Explain who you voted for and why, then reveal it.' : `${name(speaker.voter)} is explaining their vote…`}</p>
+          )}
+          {canPress &&
+            (ph.revealed ? (
+              <button className="primary" onClick={() => ctx.act({ kind: 'next' })}>
+                {myTurn ? 'I’m done, next person' : `Done, next person (for ${name(speaker.voter)})`}
+              </button>
+            ) : (
+              <button className="primary" onClick={() => ctx.act({ kind: 'reveal' })}>
+                {myTurn ? 'Reveal my vote' : `Reveal for ${name(speaker.voter)} (away)`}
+              </button>
+            ))}
+        </Card>
+      )}
+
+      <Card>
+        <div className="eyebrow">Round the table</div>
+        <ul className="list">
+          {ph.votes.map((v, i) => {
+            const isRevealed = i < shown.length;
+            const current = !ph.done && i === ph.cursor;
+            return (
+              <li key={v.voter} className={current ? 'current' : ''}>
+                <span>{isMe(ctx, v.voter) ? 'You' : name(v.voter)}</span>
+                <strong>{isRevealed ? (isMe(ctx, v.target) ? 'You' : name(v.target)) : current ? '…' : ''}</strong>
+              </li>
+            );
+          })}
+          {ph.abstained.map((id) => (
+            <li key={id} className="muted">
+              <span>{name(id)}</span>
+              <span>didn’t vote</span>
+            </li>
+          ))}
+        </ul>
+        {Object.keys(tally).length > 0 && (
+          <div className="tally">
+            {Object.entries(tally)
+              .sort((a, b) => b[1] - a[1])
+              .map(([id, n]) => (
+                <span key={id} className={`tally-item ${n === max ? 'lead' : ''}`}>
+                  {isMe(ctx, id) ? 'You' : name(id)} <b>{n}</b>
+                </span>
+              ))}
+          </div>
+        )}
+      </Card>
+
+      {ph.done && (
+        <Card className="center">
+          <p className="result">
+            {ph.banished
+              ? ph.randomPick
+                ? `Still tied! Chance has chosen ${name(ph.banished)}.`
+                : `${isMe(ctx, ph.banished) ? 'You have' : `${name(ph.banished)} has`} been banished.`
+              : `It’s a tie between ${ph.tied.map(name).join(' and ')}. Time to vote again.`}
+          </p>
+          <button className="primary" onClick={() => ctx.act({ kind: 'continue' })}>
+            {ph.banished ? 'Continue' : 'Vote again'}
+          </button>
+        </Card>
+      )}
+    </>
+  );
+}
+
+function BanishReveal({ ctx }: { ctx: Ctx }) {
+  const { view, name } = ctx;
+  const ph = view.phase;
+  if (ph.type !== 'banishReveal') return null;
+  const mine = isMe(ctx, ph.playerId);
+  const away = !view.players.find((p) => p.id === ph.playerId)?.connected;
+  return (
+    <Card className="center">
+      <Spotlight ctx={ctx} id={ph.playerId} caption="Banished" />
+      {!ph.revealed ? (
+        <>
+          <p className="muted">{mine ? 'Say your final words, then reveal who you really are.' : `${name(ph.playerId)} has the floor for their final words…`}</p>
+          {(mine || (away && view.me)) && (
+            <button className="primary" onClick={() => ctx.act({ kind: 'reveal' })}>
+              {mine ? 'Reveal my role' : `Reveal for ${name(ph.playerId)} (away)`}
+            </button>
+          )}
+        </>
+      ) : (
+        <>
+          <div className="eyebrow">{mine ? 'You were' : 'They were'}</div>
+          <div className="fade-in">
+            {ph.hidden ? <p className="result">Their role stays secret.</p> : <RoleWord role={ph.role} big />}
+          </div>
+          <button className="primary" onClick={() => ctx.act({ kind: 'continue' })}>
+            Continue
+          </button>
+        </>
+      )}
+    </Card>
+  );
+}
+
+// ---------- night ----------
+
+function Night({ ctx }: { ctx: Ctx }) {
+  const { view, name, send } = ctx;
+  const me = view.me;
+  const [msg, setMsg] = useState('');
+  if (!me?.alive)
+    return (
+      <Card className="center night-card">
+        <div className="moon">☾</div>
+        <p>Night has fallen. The Traitors are choosing…</p>
+        <Progress ctx={ctx} verb="done" />
+      </Card>
+    );
+
+  const others = alivePlayers(ctx).filter((p) => p.id !== me.id);
+  const selected = me.input?.kind === 'night' ? me.input.target : undefined;
+  const t = view.traitor;
+
+  if (me.role === 'traitor' && t) {
+    const targets = others.filter((p) => !t.team.includes(p.id)).map((p) => p.id);
+    const teamAlive = t.team.filter((id) => view.players.find((p) => p.id === id)?.alive);
+    const picks = teamAlive.map((id) => t.picks[id]);
+    const agreed = picks.length > 0 && picks.every((x) => x && x === picks[0]);
+    return (
+      <Card className="night-card">
+        <div className="moon">☾</div>
+        <p>Choose someone. Every Traitor must choose the same person.</p>
+        <PlayerPicker
+          ctx={ctx}
+          options={targets}
+          selected={selected}
+          onPick={(target) => ctx.act({ kind: 'night', target })}
+          extra={(id) => {
+            const who = teamAlive.filter((tid) => tid !== me.id && t.picks[tid] === id);
+            return who.length ? <span className="pick-note">{who.map(name).join(', ')}</span> : null;
+          }}
+        />
+        <p className="muted small">{agreed ? 'You all agree.' : 'Not agreed yet.'}</p>
+        {teamAlive.length > 1 && (
+          <>
+            <div className="chat">
+              {t.chat.length === 0 && <div className="muted small">Messages to your fellow Traitors appear here.</div>}
+              {t.chat.slice(-8).map((m, i) => (
+                <div key={i}>
+                  <strong>{isMe(ctx, m.from) ? 'You' : name(m.from)}:</strong> {m.text}
+                </div>
+              ))}
+            </div>
+            <form
+              className="row"
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (msg.trim()) send({ action: 'chat', code: view.code, text: msg });
+                setMsg('');
+              }}
+            >
+              <input value={msg} onChange={(e) => setMsg(e.target.value)} placeholder="Message" maxLength={200} />
+              <button type="submit" className="small-btn">
+                Send
+              </button>
+            </form>
+          </>
+        )}
+        <Progress ctx={ctx} verb="done" />
+      </Card>
+    );
+  }
+
+  // Faithful: a similar-looking screen, so nobody stands out by tapping.
+  return (
+    <Card className="night-card">
+      <div className="moon">☾</div>
+      <p>Choose someone. Who do you suspect the most?</p>
+      <PlayerPicker ctx={ctx} options={others.map((p) => p.id)} selected={selected} onPick={(target) => ctx.act({ kind: 'night', target })} />
+      <p className="muted small">Your choice is private. Everyone’s suspicions are shown at the end of the game.</p>
+      <Progress ctx={ctx} verb="done" />
+    </Card>
+  );
+}
+
+function Breakfast({ ctx }: { ctx: Ctx }) {
+  const { view, now, name } = ctx;
+  const ph = view.phase;
+  if (ph.type !== 'breakfast') return null;
+  const shown = Math.min(ph.arrivals.length, Math.floor((now - ph.startedAt) / ph.stepMs));
+  const revealAt = ph.startedAt + (ph.arrivals.length + 2) * ph.stepMs;
+  const revealed = now >= revealAt;
+  return (
+    <>
+      <Card>
+        <div className="eyebrow">The players arrive for breakfast…</div>
+        <div className="chips">
+          {ph.arrivals.slice(0, shown).map((id) => (
+            <span key={id} className="chip fade-in">
+              {isMe(ctx, id) ? 'You' : name(id)}
+            </span>
+          ))}
+        </div>
+        {revealed && (
+          <p className="result fade-in">
+            {ph.murdered
+              ? `${isMe(ctx, ph.murdered) ? 'You' : name(ph.murdered)} never arrived. Murdered by the Traitors.`
+              : 'Everyone is here. The Traitors failed to murder anyone last night.'}
+          </p>
+        )}
+      </Card>
+      {revealed && (
+        <Card>
+          <ReadyButton ctx={ctx} label="On to today’s mission" />
+        </Card>
+      )}
+    </>
+  );
+}
+
+// ---------- endgame ----------
+
+function FinalVote({ ctx }: { ctx: Ctx }) {
+  const me = ctx.view.me;
+  const choice = me?.input?.kind === 'final' ? me.input.choice : undefined;
+  return (
+    <Card>
+      <div className="eyebrow">Endgame</div>
+      <p>
+        Do you believe every Traitor is gone? The game only ends if <strong>everyone</strong> votes to end it. If anyone votes to banish,
+        there’s another Round Table.
+      </p>
+      {me?.alive && (
+        <div className="picker">
+          <button className={`pick big-pick ${choice === 'end' ? 'selected' : ''}`} onClick={() => ctx.act({ kind: 'final', choice: 'end' })}>
+            End the game
+          </button>
+          <button className={`pick big-pick ${choice === 'banish' ? 'selected' : ''}`} onClick={() => ctx.act({ kind: 'final', choice: 'banish' })}>
+            Banish again
+          </button>
+        </div>
+      )}
+      <Progress ctx={ctx} verb="voted" />
+    </Card>
+  );
+}
+
+function FinalVoteResult({ ctx }: { ctx: Ctx }) {
+  const { view, name } = ctx;
+  const ph = view.phase;
+  if (ph.type !== 'finalVoteResult') return null;
+  return (
+    <Card>
+      <ul className="list">
+        {ph.choices.map((c) => (
+          <li key={c.player}>
+            <span>{isMe(ctx, c.player) ? 'You' : name(c.player)}</span>
+            <strong>{c.choice === 'end' ? 'End' : 'Banish'}</strong>
+          </li>
+        ))}
+      </ul>
+      <p className="result center-text">{ph.unanimous ? 'Unanimous. The game ends!' : 'Not unanimous. Back to the Round Table.'}</p>
+      <button className="primary" onClick={() => ctx.act({ kind: 'continue' })}>
+        {ph.unanimous ? 'The final reveal' : 'Back to the Round Table'}
+      </button>
+    </Card>
+  );
+}
+
+function FinalReveal({ ctx }: { ctx: Ctx }) {
+  const { view, name } = ctx;
+  const ph = view.phase;
+  if (ph.type !== 'finalReveal') return null;
+  const current = ph.done ? null : ph.order[ph.cursor];
+  const myTurn = !!current && isMe(ctx, current.player);
+  const away = !!current && !view.players.find((p) => p.id === current.player)?.connected;
+  return (
+    <>
+      {current && (
+        <Card className="center">
+          <Spotlight ctx={ctx} id={current.player} caption={myTurn ? 'Your turn' : 'Revealing'} />
+          {ph.revealed ? <RoleWord role={current.role} big /> : <p className="muted">{myTurn ? 'Say something, then reveal who you really are.' : '…'}</p>}
+          {(myTurn || (away && view.me)) &&
+            (ph.revealed ? (
+              <button className="primary" onClick={() => ctx.act({ kind: 'next' })}>
+                Next
+              </button>
+            ) : (
+              <button className="primary" onClick={() => ctx.act({ kind: 'reveal' })}>
+                {myTurn ? 'Reveal my role' : `Reveal for ${name(current.player)} (away)`}
+              </button>
+            ))}
+        </Card>
+      )}
+      <Card>
+        <div className="eyebrow">The survivors</div>
+        <ul className="list">
+          {ph.order.map((o) => (
+            <li key={o.player}>
+              <span>{isMe(ctx, o.player) ? 'You' : name(o.player)}</span>
+              {o.role ? <RoleWord role={o.role} /> : <span className="muted">?</span>}
+            </li>
+          ))}
+        </ul>
+        {ph.done && (
+          <button className="primary" onClick={() => ctx.act({ kind: 'continue' })}>
+            Who won?
+          </button>
+        )}
+      </Card>
+    </>
+  );
+}
+
+function Over({ ctx }: { ctx: Ctx }) {
+  const { view, name, send } = ctx;
+  const ph = view.phase;
+  if (ph.type !== 'over') return null;
+  const iWon = !!view.me && ph.winners.includes(view.me.id);
+  const counts: Record<string, number> = {};
+  for (const s of view.suspicions ?? []) counts[s.target] = (counts[s.target] ?? 0) + 1;
+  const mostSuspected = Object.entries(counts)
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 3);
+  return (
+    <>
+      <Card className="center">
+        <div className="eyebrow">Game over</div>
+        <h2 className={`title ${ph.winner === 'traitors' ? 'traitor' : 'faithful'}`}>
+          {ph.winner === 'traitors' ? 'The Traitors win' : 'The Faithful win'}
+        </h2>
+        <p>Winners: {ph.winners.map((id) => (isMe(ctx, id) ? 'You' : name(id))).join(', ')}</p>
+        {view.me && <p className="result">{iWon ? 'You won! 🎉' : 'You didn’t win this time.'}</p>}
+      </Card>
+      <Card>
+        <div className="eyebrow">Everyone’s role</div>
+        <ul className="list">
+          {view.players.map((p) => (
+            <li key={p.id} className={p.alive ? '' : 'faded'}>
+              <span>
+                {p.name}
+                {p.out && <span className="muted small"> · {p.out.how} day {p.out.day}</span>}
+              </span>
+              <RoleWord role={p.revealedRole} />
+            </li>
+          ))}
+        </ul>
+        {mostSuspected.length > 0 && (
+          <p className="muted small">Most suspected at night: {mostSuspected.map(([id, n]) => `${name(id)} (${n})`).join(', ')}</p>
+        )}
+        {view.me && (
+          <button className="primary" onClick={() => send({ action: 'reset', code: view.code })}>
+            Play again with the same players
+          </button>
+        )}
+      </Card>
+    </>
+  );
+}
+
+// ---------- always shown ----------
+
+export function Players({ ctx }: { ctx: Ctx }) {
+  const { view } = ctx;
+  const aliveCount = view.players.filter((p) => p.alive).length;
+  return (
+    <details className="card players-card">
+      <summary>
+        Players <span className="muted">· {aliveCount} still in</span>
+      </summary>
+      <ul className="list">
+        {view.players.map((p) => (
+          <li key={p.id} className={p.alive ? '' : 'faded'}>
+            <span>
+              {p.name}
+              {isMe(ctx, p.id) && <span className="muted"> (you)</span>}
+              {!p.bot && !p.connected && p.alive && <span className="away"> away</span>}
+            </span>
+            <span className="muted small">
+              {p.out ? `${p.out.how} · day ${p.out.day}` : ''}
+              {p.revealedRole ? ` · ${p.revealedRole}` : ''}
+            </span>
+          </li>
+        ))}
+      </ul>
+    </details>
+  );
+}

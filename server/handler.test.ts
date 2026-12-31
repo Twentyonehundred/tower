@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { handle, type Room, type Store } from './handler.ts';
-import type { View } from '../shared/types.ts';
+import type { Input, View } from '../shared/types.ts';
 
 function memoryStore() {
   const rooms: Record<string, Room> = {};
@@ -40,29 +40,16 @@ describe('handler', () => {
     expect(v1.me?.id).toBe('u1');
     expect(room.public).not.toContain('"role":"traitor"');
 
-    // Play to the end: humans always ready / vote for the first option.
-    for (let i = 0; i < 3000; i++) {
+    // Play to the end: humans take a sensible action on whatever screen they see.
+    for (let i = 0; i < 4000; i++) {
       t += 500;
       await handle({ action: 'tick', code }, 'u1', store, now);
       const pub: View = JSON.parse(rooms[code].public);
       if (pub.phase.type === 'over') break;
       for (const uid of ['u1', 'u2']) {
         const v: View = JSON.parse(rooms[code].views[uid]);
-        if (!v.me?.alive || v.me.input) continue;
-        const others = v.players.filter((p) => p.alive && p.id !== uid).map((p) => p.id);
-        const ph = v.phase;
-        if (ph.type === 'roleReveal' || ph.type === 'mission' || ph.type === 'discussion')
-          await handle({ action: 'act', code, input: { kind: 'ready' } }, uid, store, now);
-        if (ph.type === 'vote') {
-          const c = ph.candidates.filter((id) => id !== uid);
-          if (c.length) await handle({ action: 'act', code, input: { kind: 'vote', target: c[0] } }, uid, store, now);
-        }
-        if (ph.type === 'night') {
-          const team = v.traitor?.team ?? [];
-          const target = others.find((id) => !team.includes(id));
-          if (target) await handle({ action: 'act', code, input: { kind: 'night', target } }, uid, store, now);
-        }
-        if (ph.type === 'finalVote') await handle({ action: 'act', code, input: { kind: 'final', choice: 'end' } }, uid, store, now);
+        const input = autopilot(v);
+        if (input) await handle({ action: 'act', code, input }, uid, store, now);
       }
     }
     const end: View = JSON.parse(rooms[code].public);
@@ -71,3 +58,46 @@ describe('handler', () => {
     expect(JSON.parse(rooms[code].public).phase.type).toBe('lobby');
   });
 });
+
+/** What a cooperative human would press on this screen (null = nothing to do). */
+function autopilot(v: View): Input | null {
+  const me = v.me;
+  if (!me) return null;
+  const ph = v.phase;
+  const others = v.players.filter((p) => p.alive && p.id !== me.id).map((p) => p.id);
+  // Turn-based reveals work even when out of the game.
+  if (ph.type === 'voteReveal') {
+    if (ph.done) return { kind: 'continue' };
+    if (ph.votes[ph.cursor].voter === me.id) return { kind: ph.revealed ? 'next' : 'reveal' };
+    return null;
+  }
+  if (ph.type === 'banishReveal') return ph.playerId === me.id && !ph.revealed ? { kind: 'reveal' } : ph.revealed ? { kind: 'continue' } : null;
+  if (ph.type === 'finalReveal') {
+    if (ph.done) return { kind: 'continue' };
+    return ph.order[ph.cursor].player === me.id ? { kind: ph.revealed ? 'next' : 'reveal' } : null;
+  }
+  if (ph.type === 'missionResult' || ph.type === 'finalVoteResult') return { kind: 'continue' };
+  if (!me.alive) return null;
+  if (['roleReveal', 'missionBriefing', 'discussion', 'breakfast'].includes(ph.type)) return me.input ? null : { kind: 'ready' };
+  if (ph.type === 'vote') {
+    const c = ph.candidates.filter((id) => id !== me.id);
+    return me.input || !c.length ? null : { kind: 'vote', target: c[0] };
+  }
+  if (ph.type === 'night') {
+    if (me.input) return null;
+    const t = others.find((id) => !(v.traitor?.team ?? []).includes(id));
+    return t ? { kind: 'night', target: t } : null;
+  }
+  if (ph.type === 'finalVote') return me.input ? null : { kind: 'final', choice: 'end' };
+  if (ph.type === 'mission') {
+    const m = ph.mission;
+    if (m.type === 'envelopes') {
+      if (m.step === 'team' && m.leader === me.id) return { kind: 'team', ids: v.players.filter((p) => p.alive).slice(0, m.teamSize).map((p) => p.id) };
+      if (m.step === 'envelopes' && m.team.includes(me.id) && !me.input) return { kind: 'envelope', choice: 'succeed' };
+    }
+    if (m.type === 'vault' && m.keyholder === me.id) return { kind: 'vaultCode', code: Array(m.length).fill(0) };
+    if (m.type === 'hold' && !me.holding) return { kind: 'hold', down: true };
+    if (m.type === 'quiz') return m.revealed ? { kind: 'next' } : me.input ? null : { kind: 'answer', option: 0 };
+  }
+  return null;
+}
