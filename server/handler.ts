@@ -26,13 +26,17 @@ export interface Room {
   views: Record<string, string>;
   updatedAt: number;
   /** written by phones themselves (connected or not) */
-  presence?: Record<string, boolean>;
+  presence?: Record<string, boolean | number>;
 }
 
 export interface Store {
   /** Atomically read-modify-write rooms/{code}. `fn` may run more than once. */
   transact(code: string, fn: (room: Room | null) => Room | null): Promise<void>;
+  /** Delete some rooms not touched since `before` (housekeeping). */
+  cleanup?(before: number): Promise<void>;
 }
+
+const ROOM_LIFETIME = 3 * 24 * 60 * 60 * 1000;
 
 export type GameRequest =
   | { action: 'create'; name: string }
@@ -75,6 +79,7 @@ export async function handle(
   if (!req || typeof req !== 'object' || typeof req.action !== 'string') return { ok: false, error: 'Bad request.' };
 
   if (req.action === 'create') {
+    await store.cleanup?.(now() - ROOM_LIFETIME).catch(() => {});
     for (let attempt = 0; attempt < 8; attempt++) {
       const code = randomCode(rng);
       let error: string | null = null;
@@ -108,7 +113,7 @@ export async function handle(
     }
     const t = now();
     const s = normalize(JSON.parse(room.state), t);
-    applyPresence(s, room.presence ?? {});
+    applyPresence(s, room.presence ?? {}, t);
     const member = !!s.players[uid];
     const needsMember = req.action !== 'join' && req.action !== 'tick';
     if (needsMember && !member) {

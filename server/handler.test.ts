@@ -4,7 +4,7 @@ import type { Input, View } from '../shared/types.ts';
 
 function memoryStore() {
   const rooms: Record<string, Room> = {};
-  const presence: Record<string, Record<string, boolean>> = {};
+  const presence: Record<string, Record<string, boolean | number>> = {};
   const store: Store = {
     async transact(code, fn) {
       const current = rooms[code] ? { ...structuredClone(rooms[code]), presence: presence[code] } : null;
@@ -82,7 +82,15 @@ function autopilot(v: View): Input | null {
     return me.input || !c.length ? null : { kind: 'vote', target: c[0] };
   }
   if (ph.type === 'night') {
-    if (me.input) return null;
+    if (me.offer && me.offer.response == null) return { kind: 'offer', accept: true };
+    if (v.traitor) {
+      if (v.traitor.offer) return null;
+      // Go along with a fellow Traitor's pick, like a real player would.
+      const theirs = Object.entries(v.traitor.picks).find(([id]) => id !== me.id)?.[1];
+      const mine = me.input?.kind === 'night' ? me.input.target : null;
+      if (theirs && theirs !== mine) return { kind: 'night', target: theirs, recruit: false };
+      if (mine) return null;
+    } else if (me.input) return null;
     const t = others.find((id) => !(v.traitor?.team ?? []).includes(id));
     return t ? { kind: 'night', target: t } : null;
   }

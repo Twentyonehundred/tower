@@ -1,6 +1,7 @@
 {
   "rules": {
     "rooms": {
+      ".indexOn": ["updatedAt"],
       "$code": {
         "public": { ".read": "auth != null" },
         "views": {
@@ -10,7 +11,7 @@
           ".read": "auth != null",
           "$uid": {
             ".write": "auth != null && auth.uid === $uid && data.parent().parent().exists()",
-            ".validate": "newData.isBoolean()"
+            ".validate": "newData.isBoolean() || newData.isNumber()"
           }
         }
       }

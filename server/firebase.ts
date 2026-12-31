@@ -36,5 +36,13 @@ export function firebaseStore(): Store {
       // applyLocally: false skips firing local events we don't listen to anyway.
       await db.ref(`rooms/${code}`).transaction((current: Room | null) => fn(current), undefined, false);
     },
+    async cleanup(before) {
+      const old = await db.ref('rooms').orderByChild('updatedAt').endAt(before).limitToFirst(10).get();
+      const updates: Record<string, null> = {};
+      old.forEach((room) => {
+        updates[room.key!] = null;
+      });
+      if (Object.keys(updates).length) await db.ref('rooms').update(updates);
+    },
   };
 }

@@ -975,10 +975,20 @@ export function needsTicking(s: GameState): boolean {
 // ---------- presence ----------
 
 /** Apply who is currently connected. Bots are always present. */
-export function applyPresence(s: GameState, presence: Record<string, boolean>) {
+/** How long someone who drops out (e.g. their phone locked) still counts as here. */
+export const PRESENCE_GRACE_MS = 2 * 60 * 1000;
+
+/**
+ * Apply who is here. Phones write `true` while connected and the time they left
+ * when they disconnect, so a briefly locked phone isn't skipped straight away.
+ * Bots are always present.
+ */
+export function applyPresence(s: GameState, presence: Record<string, boolean | number>, now: number) {
   for (const id of s.order) {
     const p = s.players[id];
-    if (!p.bot) p.connected = !!presence[id];
+    if (p.bot) continue;
+    const v = presence[id];
+    p.connected = v === true || (typeof v === 'number' && now - v < PRESENCE_GRACE_MS);
   }
 }
 
@@ -1064,9 +1074,10 @@ function botInput(s: GameState, bot: Player, rng: Rng, now: number): Input | nul
       }
       if (traitor) {
         if (s.offer) return null;
-        // Go along with a fellow Traitor's pick if there is one.
+        // Go along with a fellow Traitor's pick if there is one (a human's first).
         const existing = aliveWithRole(s, 'traitor')
           .filter((t) => t.id !== bot.id)
+          .sort((a, b) => Number(a.bot) - Number(b.bot))
           .map((t) => s.inputs[t.id])
           .find((x): x is { kind: 'night'; target: string; recruit?: boolean } => x?.kind === 'night');
         const mine = s.inputs[bot.id] as { target?: string; recruit?: boolean } | undefined;

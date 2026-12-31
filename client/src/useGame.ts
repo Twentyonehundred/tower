@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { onDisconnect, onValue, ref, set } from 'firebase/database';
+import { onDisconnect, onValue, ref, serverTimestamp, set } from 'firebase/database';
 import { call, db } from './firebase.ts';
 import type { View } from '../../shared/types.ts';
 
@@ -54,7 +54,7 @@ export function useRoom(code: string | null, uid: string | null): { view: View |
   }, [code, uid]);
 
   // Live presence, so "away" is accurate between game actions.
-  const [presence, setPresence] = useState<Record<string, boolean> | null>(null);
+  const [presence, setPresence] = useState<Record<string, boolean | number> | null>(null);
   useEffect(() => {
     setPresence(null);
     if (!code || !uid) return;
@@ -65,7 +65,7 @@ export function useRoom(code: string | null, uid: string | null): { view: View |
   const base = mine && (!pub || mine.phase.id >= pub.phase.id) ? mine : pub;
   const view = useMemo(() => {
     if (!base || !presence) return base;
-    return { ...base, players: base.players.map((p) => (p.bot ? p : { ...p, connected: !!presence[p.id] })) };
+    return { ...base, players: base.players.map((p) => (p.bot ? p : { ...p, connected: presence[p.id] === true })) };
   }, [base, presence]);
   return { view, status };
 }
@@ -77,11 +77,12 @@ export function usePresence(code: string | null, uid: string | null, joined: boo
     const me = ref(db, `rooms/${code}/presence/${uid}`);
     const off = onValue(ref(db, '.info/connected'), (s) => {
       if (s.val() !== true) return;
-      onDisconnect(me).set(false).then(() => set(me, true));
+      // On disconnect, record when we left (the game gives a short grace period).
+      onDisconnect(me).set(serverTimestamp()).then(() => set(me, true));
     });
     return () => {
       off();
-      set(me, false).catch(() => {});
+      set(me, serverTimestamp()).catch(() => {});
     };
   }, [code, uid, joined]);
 }
@@ -158,4 +159,30 @@ export function useTurnBuzz(view: View | null) {
     if (turn && turn !== last.current) navigator.vibrate?.([120, 60, 120]);
     last.current = turn;
   }, [turn]);
+}
+
+/** Keep the screen on while in a game, so phones don't lock mid-discussion. */
+export function useWakeLock(active: boolean) {
+  useEffect(() => {
+    if (!active || !('wakeLock' in navigator)) return;
+    let lock: WakeLockSentinel | null = null;
+    let cancelled = false;
+    const request = () => {
+      if (document.visibilityState !== 'visible') return;
+      navigator.wakeLock
+        .request('screen')
+        .then((l) => {
+          if (cancelled) l.release();
+          else lock = l;
+        })
+        .catch(() => {});
+    };
+    request();
+    document.addEventListener('visibilitychange', request);
+    return () => {
+      cancelled = true;
+      document.removeEventListener('visibilitychange', request);
+      lock?.release().catch(() => {});
+    };
+  }, [active]);
 }

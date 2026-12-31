@@ -1,9 +1,12 @@
-# Traitors-style party game — design plan
+# Turret: design (as built)
 
 A phone-based social deduction game for **6–15 people in the same room**, following
-the format of the TV show *The Traitors*. Every player uses their own phone. **The
-app runs itself**: there's no host, and every player plays.
-Working title TBD. Use our own name and look, not the show's branding.
+the format of the TV show *The Traitors*, with our own name and look. Every player
+uses their own phone. **The app runs itself**: there's no host, and every player plays.
+
+**Pacing principle:** the game never rushes people. There are no countdowns. Each
+step moves on when everyone present is ready, or when the person whose turn it is
+presses their button. The talking happens out loud, in the room.
 
 ---
 
@@ -12,190 +15,189 @@ Working title TBD. Use our own name and look, not the show's branding.
 - At the end, if **any Traitor is still alive, the surviving Traitor(s) win**.
 - If **only Faithfuls survive, the surviving Faithfuls win** together.
 - Eliminated players (murdered or banished) don't win, whatever their role.
-- There's no money or score. You either win or you don't.
 
 ## 2. Setup
 | Players | Traitors (default) | Endgame starts at |
 |---|---|---|
 | 6–8   | 2 | 3 alive |
-| 9–12  | 3 | 4 alive |
-| 13–15 | 3 (option: 4) | 4 alive |
+| 9–15  | 3 | 4 alive |
 
-The defaults can be changed in the lobby before starting.
-Roles are dealt at random. Traitors are shown who the other Traitors are.
+Lobby settings:
+- the number of Traitors and the endgame size (both can be overridden)
+- whether banished players' roles stay hidden during the endgame
+- which missions can come up
+- testing options: bots, quick mode, minimum players
 
-**Rough length:** each day removes about 2 players (one banished, one murdered), so 12
-players take about 4 days. At 15–20 minutes a day, that's about 60–90 minutes.
+Roles are dealt at random. Traitors see who the other Traitors are.
 
 ## 3. The daily loop
 ```
 LOBBY → ROLE REVEAL → [ MISSION → ROUND TABLE → NIGHT → BREAKFAST ] → … → ENDGAME → RESULTS
 ```
-Day 1 starts with a mission. There's no breakfast on Day 1 because nobody has been
-murdered yet.
+
+### Role reveal
+Each player holds a box to see their role. Everyone presses "I know my role" to
+continue. The header has a small "Hold: role" button for checking again at any time.
 
 ### Mission
-See section 5. A mission's result decides **perks**, not money: Faithful perks if it
-succeeds, Traitor perks if it's sabotaged.
+The steps are briefing (everyone ready) → play → result (anyone presses Continue).
+See section 5.
 
 ### Round Table
-1. **Discussion:** players talk out loud. The phone shows a timer (default 4 min)
-   and an "I'm ready to vote" button. Voting opens when the timer ends or when
-   everyone who is still alive has pressed ready.
-2. **Vote:** each player privately picks one other player. Voting is timed
-   (default 60 s). Anyone who doesn't vote in time is recorded as "no vote".
-3. **Reveal:** every phone shows the votes **one at a time**: "Sam voted… **Alex**",
-   with a live tally building up.
-4. **Ties:** there's a re-vote between only the tied players. If that ties too, the
-   app picks one at random.
-5. **Banishment:** the banished player's role is revealed on every phone: "Alex
-   was… **a FAITHFUL**". (Optional rule from the show: in the endgame, banished
-   players' roles stay hidden.)
+1. **Discussion:** there's no timer. Everyone presses "I'm ready to vote" when
+   they're done talking.
+2. **Secret vote:** each player picks someone and can change their mind until
+   everyone has voted.
+3. **Going round the table:** players speak in seating order (join order),
+   starting from a random person. Every phone shows the current speaker. That
+   person explains their vote, presses **Reveal my vote** (the name appears on
+   every phone), then presses **I'm done, next person**. A tally builds up as
+   votes are revealed.
+4. **Ties:** there's a re-vote between only the tied players. If that ties too,
+   the app picks one at random.
+5. **Banishment:** the banished player gives their final words, then presses
+   **Reveal my role**, which shows it on every phone. Anyone then presses
+   Continue. In the endgame, banished players' roles stay hidden by default.
+
+If the person whose turn it is is a bot or away, anyone can press for them.
 
 ### Night
-**Everyone does something on their phone**, so a Traitor tapping away doesn't stand
-out. The Faithful and Traitor screens look the same.
-- **Faithfuls** see "Who do you suspect?", where they pick a name and can add an
-  optional note. These are shown as stats at the end of the game.
-- **Traitors** pick a murder target, see the other Traitors' picks live, and have a
-  small text box for messaging each other. They have to all pick the same person
-  before the timer runs out. If they don't, the app picks at random from what they
-  chose.
-- **Shield:** if the target has a Shield, nobody dies.
-- **Recruitment** (only on a night after a Traitor was banished):
-  - If 2 or more Traitors are left, they can choose to **recruit** a Faithful
-    instead of murdering. The Faithful gets a secret offer and can accept or
-    refuse. Either way, nobody dies that night.
-  - If only 1 Traitor is left, it's an **ultimatum** instead: accept and become a
-    Traitor, or refuse and be murdered.
-- **Last Traitor gone before the endgame:** nobody knows how many Traitors there
-  are, so the game carries on. The app secretly gives a random Faithful an
-  ultimatum to become the new Traitor. If they refuse, it offers the next one. It
-  never announces that the original Traitors have all gone.
-- Murders stop once the endgame begins.
+Everyone does something on their phone, so nobody stands out by tapping.
+- **Faithfuls** pick who they suspect most. These picks are shown as stats at the
+  end of the game.
+- **Traitors** pick a murder target and see each other's picks live. There's a
+  chat box if more than one Traitor is left. They must all pick the same person.
+- **Shield:** if the target holds a Shield, nobody dies. Shields last one night.
+- **Recruitment** (only on the night after a Traitor was banished): the Traitors
+  can switch to Recruit and choose a Faithful, who gets a secret offer.
+  - If 2 or more Traitors are left, the Faithful can refuse, and nobody dies.
+  - If only 1 Traitor is left, it's an **ultimatum**: refusing means being
+    murdered, Shield or not.
+- **Last Traitor banished before the endgame:** the game carries on. The castle
+  secretly gives a random Faithful an ultimatum to become the new Traitor. Nobody
+  else is told.
 
 ### Breakfast
-Players "arrive" on screen one or two at a time. The murdered player is the one who
-**never shows up**, and is revealed last. If a Shield blocked the murder, everyone
-arrives and the screen says "The Traitors failed to murder last night…". Their role is
-**not** revealed, the same as on the show.
+Players "arrive" on screen one at a time. The murdered player never shows up. If
+nobody died (a Shield, or a recruitment), everyone arrives. Murder victims' roles are
+not revealed. Everyone presses ready to start the next day's mission.
 
 ### Endgame
-When the number of players alive drops to the endgame threshold:
-1. **Final vote:** each player privately chooses **End the game** or **Banish
-   again**. If the vote is unanimous, the game ends. If anyone chooses Banish, a
-   Round Table vote follows straight away. (Default: banished players' roles stay
-   hidden here.)
-2. This repeats until the vote is unanimous or only 2 players are left.
-3. **Final reveal:** each survivor's role is revealed one by one, then the
-   winners are announced.
+When the number alive drops to the endgame size, murders stop:
+1. **Final vote:** each player chooses **End the game** or **Banish again**.
+   Everyone sees the choices. If the vote is unanimous, the game ends. Otherwise
+   there's another Round Table.
+2. This repeats until the vote is unanimous or only 2 are left.
+3. **Final reveal:** going round the table, each survivor reveals their own role.
+   Then the winners are announced, along with every player's role and the night
+   suspicion stats.
 
 ### Eliminated players
-Murdered and banished players become **ghosts**. They can watch the public screens
-(votes, reveals) but never see anything secret. They mustn't talk, which is a house
-rule. Later we could add a side game where ghosts bet on who the Traitors are.
+Eliminated players keep watching. They can still press their own reveal buttons
+(e.g. a banished player's role reveal), but they never see anything secret. They
+stay quiet, as a house rule.
 
 ---
 
-## 4. Mission rewards (simplified for now)
+## 4. Mission rewards
 - **If a mission succeeds,** a **Shield** goes secretly to a random player who is
-  still alive. It blocks one murder that night, and only the holder knows they have it.
-- **If the mission is sabotaged,** or the Traitors complete their secret objective,
-  **no Shield is given out**.
+  still alive. Everyone can privately check whether they got it, by holding the box.
+- **If the mission fails, or the Traitors complete their secret objective, no
+  Shield is given out.** If a mission succeeds but no Shield is given, the result
+  screen says the Traitors completed their objective, which is a clue in itself.
 - *Parked:* Clue, Seer, Dagger, Pierce and Whisper.
 
 ## 5. Missions
-Rules for every mission:
-- Traitor and Faithful screens **look identical**.
-- Only **totals** are announced, never who sabotaged.
-- Sabotage leaves **small clues** (timing, odd answers) for the Round Table.
+These rules apply to every mission:
+- Traitor and Faithful screens look the same.
+- Only totals are announced, never who sabotaged.
+- Sabotage leaves small clues for the Round Table.
 
-The app rotates through the missions, never repeating one on consecutive days.
+The game works through every enabled mission in random order before any repeats,
+and never runs the same mission twice in a row.
 
-### 5.1 The Vault
-- Each player is shown one digit and its position in a 6-digit code. With more than
-  6 players, some positions are shared, so a lying Traitor can be contradicted.
-- **Traitors** see the true digit plus a suggested wrong digit to give out, and
-  choose whether to lie.
-- The group puts the code together out loud. A random **Keyholder** enters it, and
-  everyone sees the attempts live. They get 3 attempts.
-- **Success** means the code is cracked within 3 attempts.
+### 5.1 Sealed Envelopes
+- A random **Leader** picks a team: 2 players if 6 or fewer are alive, 3 if up to
+  9, otherwise 4. The group can lobby the Leader.
+- Each team member seals **Succeed** or **Sabotage** in secret. Faithfuls see the
+  same two buttons, but theirs can only seal Succeed.
+- The app announces only the number of sabotages. Any sabotage means the mission
+  fails.
 
-### 5.2 Sealed Envelopes
-- A random **Leader** picks a team of 3–5 players, depending on how many are alive.
-  The group can argue about the choice, but the Leader decides.
-- Each team member privately taps **Succeed** or **Sabotage**. Faithfuls can only
-  pick Succeed, but their button layout is the same as the Traitors', so nobody can
-  tell from a glance.
-- The app reveals only the number of sabotages. 0 means success.
-- Afterwards, the team list is something everyone can argue about.
+### 5.2 The Vault
+- The code is 4 digits, or 5 with 10 or more players. Every player holds at least
+  one digit, and digits are shared when there are more players than positions.
+- **Traitors** see their true digit plus a suggested fake one to give out instead.
+- The group puts the code together out loud. A random **Keyholder** types it in.
+  There are 3 attempts, and each attempt shows which digits were right, so liars
+  can be spotted.
 
 ### 5.3 Hold the Line
-- Everyone presses and holds a big button. A hidden target time (20–60 s) counts down.
-- If **anyone** lets go before the target, the mission fails. The app announces
-  "Someone let go at 0:31" but not who.
-- Faithfuls just hold on. Traitors decide when, and whether, to let go.
-- The mission only starts once everyone is holding. If someone isn't holding by
-  then, the app shows how many are missing, not who.
+- Everyone holds a big button. The clock starts once everyone present is holding,
+  and the target time is hidden (20–45 s, or 6–12 s in quick mode).
+- If anyone lets go early, the mission fails: "Someone let go after 0:17", never
+  who. Switching away from the app counts as letting go.
 
 ### 5.4 Group Quiz
-- There are 5 multiple-choice questions. Each player privately locks in an answer,
-  and the **majority answer** counts as the group's answer. (A tie between answers
-  is decided at random.)
-- **Traitors** see the correct answer marked with a subtle indicator.
-- **Success** means the majority gets at least 3 of the 5 right.
-- After each question, everyone's answers are revealed, which gives the Round
-  Table more evidence.
-- This needs a bank of about 200 general-knowledge questions with 4 options each.
+- 5 questions. Everyone answers privately, and the **most popular answer** counts
+  for the group. Ties between answers are decided at random.
+- **Traitors** see a tiny dot on the right answer.
+- Everyone's answers are shown after each question. Getting 3 or more right
+  succeeds.
+- There's a bank of 66 questions, and none repeat within a game until the bank
+  runs out.
 
-### 5.5 Traitor secret objectives (an extra layer on any mission)
-- On about half of missions, the Traitors get a secret objective. Completing it
-  means **no Shield is given out, even if the mission succeeds**.
-- **Faithfuls are told "There may be a hidden objective" on every mission**,
-  whether or not there is one.
-- Examples:
-  - Vault: "Make the group fail exactly once, then succeed."
-  - Envelopes: "Get a Traitor onto the team without any sabotage happening."
-  - Hold the Line: "Hold until at least 0:15, then make it fail."
-  - Quiz: "Make the group pick answer C on question 3", even if C is correct.
-- The objective is checked automatically, and the result is only revealed to the
-  Traitors.
+### 5.5 Traitor secret objectives
+About half of missions come with one. Faithfuls are always told there *may* be one.
+- **Envelopes:** get a Traitor onto the team with no sabotage at all, *or* make
+  sure exactly one envelope is sabotaged.
+- **Vault:** make sure the first attempt is wrong, *or* let the Vault open only on
+  the final attempt.
+- **Hold the Line:** make it fail, but not before 10 seconds (3 in quick mode).
+- **Quiz:** make the group get question 3 wrong, *or* make the group score exactly 3.
+
+Traitors see their objective in the secret briefing, and whether they completed it
+on the result screen.
 
 ## 6. Tech
-The game is hosted on **Netlify** with a **Firebase** backend. No server stays running.
-See README.md for setup.
+The game is hosted on **Netlify**, with **Firebase Realtime Database** for state and
+anonymous sign-in. No server stays running. See README.md for setup.
 
 - **Client:** Vite + React + TypeScript, phone-first.
-- **Netlify Function** `/api/game`: every action (join, vote, start, …) is a POST to
-  this function. It checks the player's Firebase ID token, applies the action with the
-  engine inside a Realtime Database transaction, and writes:
-  - `rooms/{code}/state`: the full state, which only the function can read
-  - `rooms/{code}/views/{uid}`: each player's own view, readable only by that player
-  - `rooms/{code}/public`: the spectator/lobby view
+- **Game function** `/api/game` (`server/function.ts` → `server/handler.ts`): every
+  action is a POST. The function checks the Firebase ID token, then runs the engine
+  inside a Realtime Database transaction on `rooms/{code}`, which holds:
+  - `state`: the full game state, which only the function can read
+  - `views/{uid}`: each player's own view, readable only by that player
+  - `public`: the spectator/lobby view
+  - `presence/{uid}`: written by each phone using `onDisconnect`
 
-  Each value is stored as a JSON string, because Firebase drops nulls and empty arrays.
-- **Presence:** phones write `presence/{code}/{uid}` using `onDisconnect`.
-- **Timers:** stored as deadlines. When one passes, any phone calls `tick`. The first
-  connected player's phone also ticks while bots are waiting to act.
-- **Engine:** `shared/engine.ts` contains pure functions, tested by simulating whole
-  bot-only games.
-- **Secrecy:** phones only ever receive their own view, so dev tools can't reveal
-  roles.
+  Values are JSON strings, because Firebase drops nulls and empty arrays. If nothing
+  changed, the function writes back exactly what it read, so routine nudges don't
+  slow down other players' requests.
+- **No server running between requests:** phones nudge the game with `tick` while
+  bots are playing, during Hold the Line, and now and then so that players who've
+  gone away don't hold things up.
+- **Away players:** steps don't wait for anyone who is disconnected.
+- **Double presses:** turn buttons (reveal/next/continue) carry the step they were
+  pressed for, so two people pressing at once only moves things on once.
+- **Patchy Wi-Fi:** choices highlight instantly, actions that are safe to repeat
+  are retried once, and an offline banner shows when the connection drops.
+- **Engine:** `shared/engine.ts` is pure logic, tested by simulating hundreds of
+  bot-only games plus rule-by-rule tests.
+- **Housekeeping:** rooms not touched for 3 days are deleted when new games are
+  created.
 
-## 7. Build milestones
-🔨 = built, but not yet played end to end in a browser.
-1. 🔨 **Skeleton:** client, Netlify function, Firebase, lobby (room codes, QR code,
-   presence, rejoin, bots, test seats), role reveal.
-2. 🔨 **Core loop:** Round Table (discussion, vote, staged reveal, ties), Night
-   (murder, suspicion decoy), Breakfast, endgame, results. *At this point the game
-   is playable with missions done in real life.*
-3. **Missions:** Sealed Envelopes → The Vault → Hold the Line → Group Quiz (plus
-   the question bank).
-4. **Shields and objectives:** Shields from missions, secret objectives that block Shields.
-5. **Recruitment and replacement Traitors.**
-6. **Polish:** theme, sounds, vibration, end-game stats (suspicion accuracy, vote
-   history), ghost mode.
+## 7. Status
+Done: lobby, roles, all four missions, secret objectives, Shields, round-the-table
+reveals, night and recruitment, breakfast, endgame, results, the test table, bots,
+and a theme.
 
-## Parked ideas
-Steady Hands (motion sensor), Echo Chain (split memory sequence), Shield Auction,
-spectator/TV display, prisoner's-dilemma ending for several surviving Traitors.
+Ideas for later:
+- sound effects
+- a spectator/TV display for a big screen
+- more mission types (Steady Hands, Echo Chain, Shield Auction)
+- parked perks
+- a side game for ghosts
+- a bigger question bank
+- a prisoner's-dilemma ending for several surviving Traitors

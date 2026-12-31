@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import QRCode from 'qrcode';
 import { call, configured, seat, signIn } from './firebase.ts';
-import { useNow, useOnline, usePresence, useRoom, useServerOffset, useTicker, useTurnBuzz } from './useGame.ts';
+import { useNow, useOnline, usePresence, useRoom, useServerOffset, useTicker, useTurnBuzz, useWakeLock } from './useGame.ts';
 import { PHASE_TITLES, PhaseScreen, Players } from './screens.tsx';
 import { HoldToView, RoleWord, type Ctx } from './ui.tsx';
 import type { GameRequest } from '../../server/handler.ts';
@@ -35,6 +35,7 @@ function seatLink(code: string, n: number) {
   return `${location.origin}${location.pathname}?room=${code}&seat=${n}`;
 }
 const nameKey = `turret-name${seat}`;
+const lastRoomKey = `turret-room${seat}`;
 
 export function App() {
   const [uid, setUid] = useState<string | null>(null);
@@ -48,6 +49,7 @@ export function App() {
   usePresence(code, uid, !!view?.me);
   useTicker(view, offset);
   useTurnBuzz(view);
+  useWakeLock(!!view?.me && view.phase.type !== 'over');
   const online = useOnline();
 
   useEffect(() => {
@@ -86,6 +88,8 @@ export function App() {
   const goTo = (c: string | null) => {
     setCode(c);
     writeRoom(c);
+    if (c) localStorage.setItem(lastRoomKey, c);
+    else localStorage.removeItem(lastRoomKey);
   };
 
   let body: ReactNode;
@@ -172,9 +176,18 @@ function Home({ onEnter, onError }: { onEnter: (code: string) => void; onError: 
     else onError(res.error);
   };
 
+  const lastRoom = localStorage.getItem(lastRoomKey);
+
   return (
     <>
       <Brand />
+      {lastRoom && (
+        <section className="card">
+          <button className="primary" onClick={() => onEnter(lastRoom)}>
+            Return to room {lastRoom}
+          </button>
+        </section>
+      )}
       <section className="card">
         <label>
           Your name
@@ -203,7 +216,46 @@ function Home({ onEnter, onError }: { onEnter: (code: string) => void; onError: 
         </button>
         <p className="muted small center-text">One person creates the game. Everyone else joins with the code or QR code.</p>
       </section>
+      <HowToPlay />
     </>
+  );
+}
+
+function HowToPlay() {
+  return (
+    <details className="card how">
+      <summary>How to play</summary>
+      <p>
+        You’re all in a castle. A few of you are secretly <b className="traitor">Traitors</b>; everyone else is <b className="faithful">Faithful</b>.
+        Nobody knows how many Traitors there are, except the Traitors themselves.
+      </p>
+      <h4>Each day</h4>
+      <ol>
+        <li>
+          <b>Mission.</b> Work together on a challenge on your phones. Succeed and someone secretly gets a <b>Shield</b>, which protects them from
+          murder that night. Traitors may quietly sabotage it, or chase a secret objective.
+        </li>
+        <li>
+          <b>Round Table.</b> Talk, accuse, defend. Then everyone votes in secret. You go round the table one by one: say who you voted for and why,
+          then reveal it on everyone’s phone. The player with the most votes is banished and reveals their role.
+        </li>
+        <li>
+          <b>Night.</b> The Traitors secretly choose someone to murder. Everyone taps their phone at night, so nobody stands out.
+        </li>
+        <li>
+          <b>Breakfast.</b> Find out who didn’t survive the night.
+        </li>
+      </ol>
+      <h4>Recruitment</h4>
+      <p>When a Traitor is banished, the others may try to recruit a Faithful instead of murdering. Alone, a Traitor’s offer becomes an ultimatum.</p>
+      <h4>The end</h4>
+      <p>
+        When only a few remain, murders stop. Everyone votes: end the game, or banish again? It only ends if everyone agrees. If any Traitor is still
+        there at the end, the Traitors win. If not, the Faithful who are left win.
+      </p>
+      <h4>Tips</h4>
+      <p>Hold-to-view boxes keep secrets off your screen; only hold them when nobody’s looking. If you’re out, stay and watch, but keep quiet.</p>
+    </details>
   );
 }
 

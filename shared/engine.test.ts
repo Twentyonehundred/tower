@@ -425,3 +425,14 @@ describe('double presses', () => {
     expect(after.cursor).toBe(1);
   });
 });
+
+describe('presence', () => {
+  it('a player who just dropped out still counts as here for a grace period', async () => {
+    const { applyPresence, PRESENCE_GRACE_MS } = await import('./engine.ts');
+    const { s } = humanGame(6, 1);
+    applyPresence(s, { p0: true, p1: 10_000, p2: false }, 10_000 + PRESENCE_GRACE_MS - 1);
+    expect([s.players.p0.connected, s.players.p1.connected, s.players.p2.connected, s.players.p3.connected]).toEqual([true, true, false, false]);
+    applyPresence(s, { p1: 10_000 }, 10_000 + PRESENCE_GRACE_MS);
+    expect(s.players.p1.connected).toBe(false);
+  });
+});
