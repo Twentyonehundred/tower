@@ -566,7 +566,8 @@ describe('moving on, messages, host mode', () => {
   it('host mode: the host is not a player, sees roles, and moves things on alone', () => {
     const rng = seeded(4);
     const s = createGame('TEST', 0, { quick: true });
-    for (let i = 0; i < 7; i++) addPlayer(s, { id: `p${i}`, name: `P${i}`, token: '' }, 0);
+    for (let i = 0; i < 7; i++) addPlayer(s, { id: `p${i}`, name: i === 6 ? 'Chris' : `P${i}`, token: '' }, 0);
+    expect(setHost(s, 'p0', true, 0)).toBe('Only Chris can be the host.');
     expect(setHost(s, 'p6', true, 0)).toBeNull();
     expect(setHost(s, 'p5', true, 0)).toMatch(/already the host/);
     expect(s.order).toHaveLength(6);
@@ -596,5 +597,15 @@ describe('moving on, messages, host mode', () => {
     s.host!.connected = false;
     moveOn(s, rng);
     expect(phase(s).type).not.toBe('banishReveal');
+  });
+
+  it('house rules: pee/poo names become Probably Henry', () => {
+    const s = createGame('TEST', 0);
+    addPlayer(s, { id: 'a', name: 'Sir Poops', token: '' }, 0);
+    addPlayer(s, { id: 'b', name: 'PEEBLES', token: '' }, 0);
+    addPlayer(s, { id: 'c', name: 'Chris', token: '' }, 0);
+    expect(s.players.a.name).toBe('Probably Henry');
+    expect(s.players.b.name).toBe('Probably Henry 2');
+    expect(s.players.c.name).toBe('Chris');
   });
 });

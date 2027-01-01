@@ -5,7 +5,7 @@ import { useNow, useOnline, usePresence, useRoom, useServerOffset, useTicker, us
 import { PHASE_TITLES, PhaseScreen, Players } from './screens.tsx';
 import { HoldToView, RoleWord, type Ctx } from './ui.tsx';
 import type { GameRequest } from '../../server/handler.ts';
-import { MISSION_NAMES, STALE_STEP, stepKey } from '../../shared/names.ts';
+import { MISSION_NAMES, STALE_STEP, canBeHost, stepKey } from '../../shared/names.ts';
 import type { Input, MissionType } from '../../shared/types.ts';
 
 const MISSION_LIST: MissionType[] = ['envelopes', 'vault', 'balloon', 'quiz'];
@@ -99,7 +99,7 @@ export function App() {
   else if (!view)
     body = (
       <section className="card center">
-        <p>Room {code} doesn’t exist. Check the code?</p>
+        <p className="big-line">❌ No room called {code}</p>
         <button className="primary" onClick={() => goTo(null)}>
           Back
         </button>
@@ -125,7 +125,7 @@ export function App() {
   return (
     <div className={`app ${embedded ? 'embedded' : ''} ${view && !view.me && !view.hostView && view.phase.type !== 'lobby' ? 'spectator' : ''} phase-${view?.phase.type ?? 'home'}`}>
       {seat && !embedded && <div className="seat-badge">seat {seat}</div>}
-      {!online && <div className="offline">Connection lost. Reconnecting…</div>}
+      {!online && <div className="offline">📡 Reconnecting…</div>}
       {body}
       {error && (
         <div className="toast" onClick={() => setError(null)}>
@@ -184,7 +184,7 @@ function Home({ onEnter, onError }: { onEnter: (code: string) => void; onError: 
       {lastRoom && (
         <section className="card">
           <button className="primary" onClick={() => onEnter(lastRoom)}>
-            Return to room {lastRoom}
+            ↩️ Back to {lastRoom}
           </button>
         </section>
       )}
@@ -196,7 +196,7 @@ function Home({ onEnter, onError }: { onEnter: (code: string) => void; onError: 
       </section>
       <section className="card">
         <label>
-          Join with a room code
+          Room code
           <input
             value={joinCode}
             maxLength={4}
@@ -207,14 +207,13 @@ function Home({ onEnter, onError }: { onEnter: (code: string) => void; onError: 
           />
         </label>
         <button className="primary" disabled={busy || !name.trim() || joinCode.length !== 4} onClick={() => go({ action: 'join', code: joinCode, name })}>
-          Join game
+          ▶️ Join
         </button>
       </section>
       <section className="card">
         <button className="secondary" disabled={busy || !name.trim()} onClick={() => go({ action: 'create', name })}>
-          Create a new game
+          ➕ New game
         </button>
-        <p className="muted small center-text">One person creates the game. Everyone else joins with the code or QR code.</p>
       </section>
       <HowToPlay />
     </>
@@ -224,37 +223,20 @@ function Home({ onEnter, onError }: { onEnter: (code: string) => void; onError: 
 function HowToPlay() {
   return (
     <details className="card how">
-      <summary>How to play</summary>
+      <summary>❔ How to play</summary>
       <p>
-        You’re all in a castle. A few of you are secretly <b className="traitor">Traitors</b>; everyone else is <b className="faithful">Faithful</b>.
-        Nobody knows how many Traitors there are, except the Traitors themselves.
+        A few players are secret <b className="traitor">🗡️ Traitors</b>. Everyone else is <b className="faithful">🛡 Faithful</b>.
       </p>
-      <h4>Each day</h4>
       <ol>
-        <li>
-          <b>Mission.</b> Work together on a challenge on your phones. Succeed and someone secretly gets a <b>Shield</b>, which protects them from
-          murder that night. Traitors may quietly sabotage it, or chase a secret objective.
-        </li>
-        <li>
-          <b>Round Table.</b> Talk, accuse, defend. Then everyone votes in secret. You go round the table one by one: say who you voted for and why,
-          then reveal it on everyone’s phone. The player with the most votes is banished and reveals their role.
-        </li>
-        <li>
-          <b>Night.</b> The Traitors secretly choose someone to murder. Everyone taps their phone at night, so nobody stands out.
-        </li>
-        <li>
-          <b>Breakfast.</b> Find out who didn’t survive the night.
-        </li>
+        <li>🎯 Do a mission together. Win money and a Shield.</li>
+        <li>🗣️ Talk, then vote someone out.</li>
+        <li>🌙 At night the Traitors murder someone.</li>
+        <li>☀️ Breakfast: who’s gone?</li>
       </ol>
-      <h4>Recruitment</h4>
-      <p>When a Traitor is banished, the others may try to recruit a Faithful instead of murdering. Alone, a Traitor’s offer becomes an ultimatum.</p>
-      <h4>The end</h4>
       <p>
-        When only a few remain, murders stop. Everyone votes: end the game, or banish again? It only ends if everyone agrees. If any Traitor is still
-        there at the end, the Traitors win. If not, the Faithful who are left win.
+        🏁 <b>Faithful</b> win if all the Traitors are gone. <b>Traitors</b> win if any are left at the end.
       </p>
-      <h4>Tips</h4>
-      <p>Hold-to-view boxes keep secrets off your screen; only hold them when nobody’s looking. If you’re out, stay and watch, but keep quiet.</p>
+      <p>🤫 Only hold the secret boxes when nobody can see.</p>
     </details>
   );
 }
@@ -269,9 +251,9 @@ function Game({ ctx, onLeave }: { ctx: Ctx; onLeave: () => void }) {
     <>
       <Header ctx={ctx} />
       {view.me && !view.me.alive && ph.type !== 'over' && (
-        <div className="banner">You’re out of the game. Watch, but keep quiet 🤫</div>
+        <div className="banner">💀 You’re out. Shh! 🤫</div>
       )}
-      {!view.me && !view.hostView && <div className="banner">You’re watching this game.</div>}
+      {!view.me && !view.hostView && <div className="banner">👀 Watching</div>}
       <PhaseScreen ctx={ctx} />
       <Players ctx={ctx} />
     </>
@@ -286,18 +268,16 @@ function Header({ ctx }: { ctx: Ctx }) {
       <div>
         <div className="eyebrow">
           Day {ph.day}
-          {view.endgame ? ' · Endgame' : ''} · {view.code}
+          {view.endgame ? ' · 🏁 End' : ''}
         </div>
         <h1 className="phase-title">{PHASE_TITLES[ph.type]}</h1>
       </div>
       {ph.type !== 'lobby' && (
-        <div className="pot-chip" title="The prize pot. The winners take it all.">
-          <span className="pot-label">Pot</span>£{view.pot.toLocaleString()}
-        </div>
+        <div className="pot-chip" title="The prize pot. The winners take it all.">💰 £{view.pot.toLocaleString()}</div>
       )}
-      {view.hostView && <div className="host-chip">Host</div>}
+      {view.hostView && <div className="host-chip">🎤 Host</div>}
       {view.me && (
-        <HoldToView label="Hold: role" className="role-chip">
+        <HoldToView label="👆 Role" className="role-chip">
           <RoleWord role={view.me.role} />
           {view.me.shield && <span> 🛡</span>}
         </HoldToView>
@@ -327,17 +307,16 @@ function Lobby({ ctx, onLeave }: { ctx: Ctx; onLeave: () => void }) {
     <>
       <Brand small />
       <section className="card center">
-        <div className="eyebrow">Room code</div>
         <div className="room-code">{code}</div>
         {qr && <img src={qr} alt="QR code to join" className="qr" />}
-        <div className="muted small">Scan to join, or go to {location.host} and enter the code</div>
+        <div className="muted">📷 Scan to join</div>
       </section>
 
       {view.host ? (
         <section className="card host-card">
           <div className="row">
             <span>
-              <span className="eyebrow">Host</span> {isHost ? 'You' : view.host.name}
+              🎤 Host: <b>{isHost ? 'You' : view.host.name}</b>
             </span>
             {canManage && (
               <button className="small-btn" onClick={() => send({ action: 'host', code, on: false })}>
@@ -345,18 +324,14 @@ function Lobby({ ctx, onLeave }: { ctx: Ctx; onLeave: () => void }) {
               </button>
             )}
           </div>
-          <p className="muted small">
-            The host doesn’t play. They run the game like the presenter: moving things on, revealing votes, and they can see who the
-            Traitors are. No timers with a host.
-          </p>
         </section>
       ) : (
-        view.me && (
+        view.me &&
+        canBeHost(view.me.name) && (
           <section className="card">
             <button className="secondary" onClick={() => send({ action: 'host', code, on: true })}>
-              I’ll be the host instead of playing
+              🎤 Be the host
             </button>
-            <p className="muted small">Optional. A host runs the game like the presenter and can see who the Traitors are.</p>
           </section>
         )
       )}
@@ -375,17 +350,15 @@ function Lobby({ ctx, onLeave }: { ctx: Ctx; onLeave: () => void }) {
               send({ action: 'join', code, name });
             }}
           >
-            Join this game
+            ▶️ Join
           </button>
         </section>
       )}
 
       <section className="card">
         <div className="row">
-          <h3>Players</h3>
-          <span className="muted">
-            {n} {n < s.minPlayers ? `· need ${s.minPlayers}+` : ''}
-          </span>
+          <h3>👥 Players</h3>
+          <span className="count">{n}</span>
         </div>
         <ul className="list">
           {view.players.map((p) => (
@@ -406,14 +379,14 @@ function Lobby({ ctx, onLeave }: { ctx: Ctx; onLeave: () => void }) {
         </ul>
         {canManage && (
           <button className="primary" disabled={n < s.minPlayers} onClick={() => send({ action: 'start', code })}>
-            {n < s.minPlayers ? `Waiting for ${s.minPlayers - n} more` : `Start the game with ${n}`}
+            {n < s.minPlayers ? `Need ${s.minPlayers - n} more` : '▶️ Start the game'}
           </button>
         )}
       </section>
 
       {canManage && (
         <details className="card">
-          <summary>Settings &amp; testing</summary>
+          <summary>⚙️ Settings</summary>
           <label className="row">
             Traitors
             <select
@@ -498,7 +471,7 @@ function Lobby({ ctx, onLeave }: { ctx: Ctx; onLeave: () => void }) {
       )}
 
       <button className="ghost" onClick={onLeave}>
-        Leave room
+        Leave
       </button>
     </>
   );
@@ -511,7 +484,7 @@ function TestTable({ n }: { n: number }) {
   const [error, setError] = useState<string | null>(null);
 
   const create = async () => {
-    const res = await call({ action: 'create', name: 'Player 1' });
+    const res = await call({ action: 'create', name: params.get('p1') ?? 'Player 1' });
     if (!res.ok) return setError(res.error);
     // Test games default to quick mode.
     const missions = params.get('missions')?.split(',') as MissionType[] | undefined;

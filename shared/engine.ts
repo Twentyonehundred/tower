@@ -7,7 +7,7 @@
 // button (revealing their vote, their role, and so on).
 
 import { QUESTIONS } from './questions.ts';
-import { STALE_STEP, stepKey } from './names.ts';
+import { HENRY, STALE_STEP, canBeHost, houseName, stepKey } from './names.ts';
 import type {
   FinalChoice,
   GameState,
@@ -146,8 +146,13 @@ export function addPlayer(
   now: number,
 ): string | null {
   if (s.phase.type !== 'lobby') return 'The game has already started.';
-  const name = p.name.trim().slice(0, 20);
+  let name = houseName(p.name.trim().slice(0, 20));
   if (!name) return 'Enter a name.';
+  if (name === HENRY) {
+    // Several Henrys get numbered rather than turned away.
+    const taken = (n: string) => s.order.some((id) => s.players[id].name.toLowerCase() === n.toLowerCase());
+    for (let i = 2; taken(name); i++) name = `${HENRY} ${i}`;
+  }
   if (s.order.length >= MAX_PLAYERS) return 'The game is full.';
   if (s.order.some((id) => s.players[id].name.toLowerCase() === name.toLowerCase())) return 'That name is taken.';
   s.players[p.id] = {
@@ -224,6 +229,7 @@ export function setHost(s: GameState, id: string, on: boolean, now: number): str
     if (s.host) return s.host.id === id ? null : `${s.host.name} is already the host.`;
     const p = s.players[id];
     if (!p || p.bot) return 'Join the game first.';
+    if (!canBeHost(p.name)) return 'Only Chris can be the host.';
     s.host = { id, name: p.name, connected: true };
     return removePlayer(s, id);
   }

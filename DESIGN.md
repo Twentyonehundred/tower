@@ -30,6 +30,11 @@ Lobby settings:
 
 Roles are dealt at random. Traitors see who the other Traitors are.
 
+### House rules (for now)
+- Only a player named **Chris** can become the host.
+- Any name containing "pee" or "poo" becomes **Probably Henry** (numbered if there
+  are several). Both live in `shared/names.ts` and are easy to remove.
+
 ### Host mode (optional)
 One person can press **"I'll be the host instead of playing"** in the lobby. They
 leave the player list and run the game like the presenter:

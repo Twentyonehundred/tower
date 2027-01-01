@@ -280,3 +280,50 @@ details[open] summary::after { content: ' ▴'; }
 .to-row { margin: 10px 0; }
 .to-row .chip { width: auto; min-height: 0; cursor: pointer; }
 .chip .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--traitor); margin-left: 4px; vertical-align: middle; }
+
+/* ---------- simple & bold (kid-friendly) ---------- */
+:root { --muted: #c9bdb0; }
+body { font-size: 17px; font-weight: 500; }
+h1, h2, h3, .title, .phase-title, .spotlight-name, .role-word, .room-code, .balloon-value, .pot-final-amount, .big-timer, .brand-name {
+  font-family: var(--sans); font-weight: 800; letter-spacing: 0;
+}
+.title { font-size: 1.9rem; line-height: 1.15; }
+.title.huge { font-size: 2.4rem; }
+.phase-title { font-size: 1.6rem; }
+.eyebrow { font-size: 0.85rem; font-weight: 800; letter-spacing: 0.08em; }
+.big-line { font-size: 1.25rem; font-weight: 700; }
+.count { font-size: 1.1rem; font-weight: 800; color: var(--text); }
+.muted { font-weight: 600; }
+button, .button { font-size: 1.15rem; font-weight: 800; padding: 17px 16px; border-radius: 16px; }
+.small-btn { font-size: 0.9rem; padding: 8px 12px; }
+.pick { font-size: 1.1rem; font-weight: 800; padding: 18px 10px; }
+.pick.big-pick { font-size: 1.25rem; padding: 24px 10px; }
+.chip { font-size: 1rem; font-weight: 700; }
+.list li { font-size: 1.05rem; font-weight: 600; }
+.hold-box { font-size: 1.1rem; font-weight: 700; min-height: 84px; }
+.role-chip { font-size: 0.95rem; }
+.role-word.big { font-size: 2.8rem; letter-spacing: 0.06em; }
+.spotlight-caption { font-size: 0.9rem; font-weight: 800; letter-spacing: 0.08em; }
+.spotlight-name { font-size: 2.6rem; }
+.reveal-target { font-size: 1.2rem; font-weight: 700; }
+.reveal-target strong { font-family: var(--sans); font-weight: 800; font-size: 2.2rem; }
+.result { font-size: 1.35rem; font-weight: 800; }
+.reward { font-size: 1.15rem; font-weight: 800; }
+.rules { list-style: none; padding: 0; gap: 10px; font-size: 1.15rem; font-weight: 700; }
+.mission-icon { font-size: 3.5rem; line-height: 1; }
+.pot-chip { font-family: var(--sans); font-weight: 800; font-size: 1.1rem; flex-direction: row; }
+.pot-gain { font-family: var(--sans); font-weight: 800; font-size: 1.6rem; }
+.pump { font-family: var(--sans); font-size: 1.6rem; font-weight: 900; padding: 20px 4px; }
+.quiz-q { font-family: var(--sans); font-weight: 800; font-size: 1.4rem; }
+.quiz-option { font-size: 1.1rem; font-weight: 700; }
+.keypad button { font-family: var(--sans); font-weight: 800; font-size: 1.6rem; }
+.vault-digit { font-family: var(--sans); font-weight: 900; font-size: 3rem; }
+.banner { font-size: 1.05rem; font-weight: 700; }
+.host-chip { font-family: var(--sans); font-weight: 800; }
+.header { gap: 8px; }
+.phase-title { white-space: nowrap; font-size: 1.4rem; }
+.pot-chip { white-space: nowrap; margin-right: 0; }
+.role-chip { padding: 8px 10px; }
+.role-chip .hold-label { white-space: nowrap; }
+details summary, .players-card summary { font-family: var(--sans); font-weight: 800; font-size: 1.1rem; }
+.quiz-option .letter, .slot { font-family: var(--sans); font-weight: 800; }

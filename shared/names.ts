@@ -19,3 +19,14 @@ export function stepKey(ph: Phase): string {
 }
 
 export const STALE_STEP = 'Already moved on.';
+
+// ---------- house rules (for now; easy to remove) ----------
+
+export const HENRY = 'Probably Henry';
+/** Names with "pee" or "poo" anywhere in them become Probably Henry. */
+export function houseName(name: string): string {
+  return /pee|poo/i.test(name) ? HENRY : name;
+}
+/** Only someone called Chris can be the host. */
+export const canBeHost = (name: string) => name.trim().toLowerCase() === 'chris';
+

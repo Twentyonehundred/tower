@@ -47,7 +47,7 @@ export function HoldToView({ label, children, className = '' }: { label: string;
 }
 
 /** "3 of 6 ready" with little dots for who's done. */
-export function Progress({ ctx, ids, verb = 'ready' }: { ctx: Ctx; ids?: string[]; verb?: string }) {
+export function Progress({ ctx, ids, verb = '✅' }: { ctx: Ctx; ids?: string[]; verb?: string }) {
   const waitFor = ids ?? alivePlayers(ctx).map((p) => p.id);
   const done = waitFor.filter((id) => ctx.view.submitted.includes(id));
   const missing = waitFor.filter((id) => !ctx.view.submitted.includes(id));
@@ -58,15 +58,15 @@ export function Progress({ ctx, ids, verb = 'ready' }: { ctx: Ctx; ids?: string[
           <span key={id} className={`dot ${ctx.view.submitted.includes(id) ? 'on' : ''}`} />
         ))}
       </div>
-      <div className="muted small">
-        {done.length} of {waitFor.length} {verb}
-        {missing.length > 0 && missing.length <= 3 && <> · waiting for {missing.map(ctx.name).join(', ')}</>}
+      <div className="count">
+        {done.length}/{waitFor.length} {verb}
       </div>
+      {missing.length > 0 && missing.length <= 3 && <div className="muted">⏳ {missing.map(ctx.name).join(', ')}</div>}
     </div>
   );
 }
 
-export function ReadyButton({ ctx, label, waitingLabel = 'Waiting for everyone…' }: { ctx: Ctx; label: string; waitingLabel?: string }) {
+export function ReadyButton({ ctx, label, waitingLabel = '⏳ Waiting…' }: { ctx: Ctx; label: string; waitingLabel?: string }) {
   const me = ctx.view.me;
   if (!me?.alive) return <Progress ctx={ctx} />;
   const done = !!me.input;
@@ -119,7 +119,7 @@ export function Spotlight({ ctx, id, caption }: { ctx: Ctx; id: string; caption:
 }
 
 export function RoleWord({ role, big = false }: { role: 'traitor' | 'faithful' | null | undefined; big?: boolean }) {
-  if (!role) return <span className="muted">secret</span>;
+  if (!role) return <span className="muted">?</span>;
   return <span className={`role-word ${role} ${big ? 'big' : ''}`}>{role === 'traitor' ? 'Traitor' : 'Faithful'}</span>;
 }
 
@@ -137,7 +137,7 @@ export function MoveOn({ ctx, label, kind = 'continue' }: { ctx: Ctx; label: str
   const me = view.me;
   if (view.host?.connected) {
     if (view.hostView) return null; // the host uses their own panel
-    return <p className="muted small center-text">Waiting for {view.host.name} (the host) to move on.</p>;
+    return <p className="muted center-text">⏳ Waiting for {view.host.name} (host)</p>;
   }
   const pressed = !!me && view.moveOn.ids.includes(me.id);
   const count = view.moveOn.ids.length;
@@ -145,14 +145,13 @@ export function MoveOn({ ctx, label, kind = 'continue' }: { ctx: Ctx; label: str
     <>
       {me?.alive && (
         <button className={pressed ? 'secondary' : 'primary'} disabled={pressed} onClick={() => ctx.act({ kind })}>
-          {pressed ? 'Waiting for the others…' : label}
+          {pressed ? '⏳ Waiting…' : label}
         </button>
       )}
-      <p className="muted small center-text">
-        {count
-          ? `${count} of ${view.moveOn.needed} needed: ${view.moveOn.ids.map((id) => (isMe(ctx, id) ? 'you' : ctx.name(id))).join(', ')}`
-          : `Moves on when ${view.moveOn.needed} players have pressed.`}
+      <p className="count center-text">
+        {count}/{view.moveOn.needed} ✅
       </p>
+      {count > 0 && <p className="muted center-text">{view.moveOn.ids.map((id) => (isMe(ctx, id) ? 'You' : ctx.name(id))).join(', ')}</p>}
     </>
   );
 }
