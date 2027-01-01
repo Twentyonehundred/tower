@@ -245,3 +245,6 @@ details[open] summary::after { content: ' ▴'; }
   .app.spectator .spotlight-name { font-size: 3.4rem; }
   .app.spectator .role-word.big { font-size: 3.4rem; }
 }
+
+/* Netlify's free-plan badge sits over the bottom of the screen, where our buttons and toasts go. */
+#nl-badge-frame { display: none !important; }
