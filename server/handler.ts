@@ -17,7 +17,7 @@ import {
   updateSettings,
   viewFor,
 } from '../shared/engine.ts';
-import type { GameState, Input, Settings } from '../shared/types.ts';
+import type { GameState, Input, MissionType, Settings } from '../shared/types.ts';
 
 /** What's stored at rooms/{code}. Everything is JSON strings so Firebase doesn't drop nulls/empty arrays. */
 export interface Room {
@@ -193,9 +193,14 @@ function sanitizeSettings(patch: Partial<Settings> | undefined): Partial<Setting
 function normalize(saved: GameState, now: number): GameState {
   const fresh = createGame(saved.code, now);
   const s: GameState = { ...fresh, ...saved, settings: { ...fresh.settings, ...saved.settings } };
-  const ph = s.phase as { type: string; mission?: unknown };
+  const ph = s.phase as { type: string; mission?: { type?: string } };
+  // Missions that no longer exist (Hold the Line became The Balloon).
+  s.settings.missions = (s.settings.missions ?? []).filter((m) => MISSION_TYPES.includes(m));
+  if (!s.settings.missions.length) s.settings.missions = [...MISSION_TYPES];
+  s.missionDeck = (s.missionDeck ?? []).filter((m) => MISSION_TYPES.includes(m));
   // A game saved mid-mission by an older version can't be continued.
-  if ((ph.type === 'mission' && !ph.mission) || !('lastChange' in saved)) resetToLobby(s, now);
+  const oldMission = ph.mission?.type != null && !MISSION_TYPES.includes(ph.mission.type as MissionType);
+  if ((ph.type === 'mission' && (!ph.mission || oldMission)) || !('lastChange' in saved)) resetToLobby(s, now);
   return s;
 }
 

@@ -590,7 +590,20 @@ function Over({ ctx }: { ctx: Ctx }) {
           {ph.winner === 'traitors' ? 'The Traitors win' : 'The Faithful win'}
         </h2>
         <p>Winners: {ph.winners.map((id) => (isMe(ctx, id) ? 'You' : name(id))).join(', ')}</p>
-        {view.me && <p className="result">{iWon ? 'You won! 🎉' : 'You didn’t win this time.'}</p>}
+        <div className="pot-final">
+          <div className="eyebrow">The pot</div>
+          <div className="pot-final-amount">£{view.pot.toLocaleString()}</div>
+          {ph.winners.length > 1 && view.pot > 0 && (
+            <div className="muted small">£{Math.floor(view.pot / ph.winners.length).toLocaleString()} each</div>
+          )}
+        </div>
+        {view.me && (
+          <p className="result">
+            {iWon
+              ? `You won${view.pot ? ` £${Math.floor(view.pot / ph.winners.length).toLocaleString()}` : ''}! 🎉`
+              : 'You didn’t win this time.'}
+          </p>
+        )}
       </Card>
       <Card>
         <div className="eyebrow">Everyone’s role</div>
@@ -638,6 +651,7 @@ function History({ ctx }: { ctx: Ctx }) {
             </div>
             <div className={h.success ? 'good' : 'bad'}>{h.success ? 'Succeeded' : 'Failed'}</div>
             <div className="muted small">{h.summary}</div>
+            {!!h.potGain && <div className="small good">+£{h.potGain.toLocaleString()} to the pot</div>}
             {h.objective ? (
               <div className="small traitor">
                 Secret objective: {h.objective} {h.objectiveAchieved ? '(completed ✔)' : '(not completed)'}

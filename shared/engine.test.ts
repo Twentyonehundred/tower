@@ -63,7 +63,7 @@ describe('full games with bots', () => {
     }
     for (const t of ['roleReveal', 'missionBriefing', 'mission', 'missionResult', 'discussion', 'vote', 'voteReveal', 'banishReveal', 'night', 'breakfast', 'finalVote', 'finalVoteResult', 'finalReveal', 'over'])
       expect(phases, t).toContain(t);
-    expect([...missions].sort()).toEqual(['envelopes', 'hold', 'quiz', 'vault']);
+    expect([...missions].sort()).toEqual(['balloon', 'envelopes', 'quiz', 'vault']);
   });
 });
 
@@ -272,25 +272,60 @@ describe('missions', () => {
     expect(viewFor(s, traitor).traitor?.objective?.achieved).toBe(true);
   });
 
-  it('Hold the Line: starts when everyone holds; an early release fails it', () => {
-    const { s, rng } = toMission('hold');
-    for (const id of s.order.slice(0, 7)) act(s, id, { kind: 'hold', down: true }, rng, 1000);
-    expect(phase(s)).toMatchObject({ mission: { startedAt: null, holdingCount: 7 } });
-    act(s, s.order[7], { kind: 'hold', down: true }, rng, 1000);
-    expect(phase(s)).toMatchObject({ mission: { startedAt: 1000 } });
-    act(s, s.order[3], { kind: 'hold', down: false }, rng, 3500);
-    expect(phase(s)).toMatchObject({ type: 'missionResult', success: false, summary: 'Someone let go after 0:02.' });
+  it('The Balloon: turns go round, Traitors know the burst point, Faithful get a range', () => {
+    const { s, rng } = toMission('balloon');
+    const ph = phase(s);
+    if (ph.type !== 'mission' || ph.mission.type !== 'balloon' || s.missionSecret?.type !== 'balloon') throw new Error();
+    const burstAt = s.missionSecret.burstAt;
+    const traitor = s.order.find((id) => s.players[id].role === 'traitor')!;
+    const faithful = s.order.find((id) => s.players[id].role === 'faithful')!;
+    expect(viewFor(s, traitor).me!.balloonHint).toEqual([burstAt, burstAt]);
+    const [lo, hi] = viewFor(s, faithful).me!.balloonHint!;
+    expect(lo).toBeLessThanOrEqual(burstAt);
+    expect(hi).toBeGreaterThanOrEqual(burstAt);
+    expect(hi).toBeGreaterThan(lo);
+    expect(JSON.stringify(viewFor(s, null))).not.toContain('burstAt');
+
+    const first = ph.mission.order[0];
+    const second = ph.mission.order[1];
+    expect(act(s, second, { kind: 'pump', count: 1 }, rng, 0)).toBe("It's not your turn.");
+    expect(act(s, first, { kind: 'pump', count: 4 }, rng, 0)).toBe('Pump 1 to 3 times.');
+    expect(act(s, first, { kind: 'pump', count: 3 }, rng, 0)).toBeNull();
+    expect(phase(s)).toMatchObject({ mission: { pumps: 3, turn: 1 } });
   });
 
-  it('Hold the Line: succeeds once the hidden time passes', () => {
-    const { s, rng } = toMission('hold');
-    for (const id of s.order) act(s, id, { kind: 'hold', down: true }, rng, 1000);
-    const target = (s.missionSecret as { target: number }).target;
-    expect(JSON.stringify(viewFor(s, s.order[0]))).not.toContain(`"target":${target}`);
-    tick(s, rng, 1000 + target - 1);
+  it('The Balloon: bursting fails it and adds nothing to the pot', () => {
+    const { s, rng } = toMission('balloon');
+    const burstAt = (s.missionSecret as { burstAt: number }).burstAt;
+    for (let i = 0; i < 40 && phase(s).type === 'mission'; i++) {
+      const ph = phase(s);
+      if (ph.type !== 'mission' || ph.mission.type !== 'balloon') break;
+      act(s, ph.mission.order[ph.mission.turn], { kind: 'pump', count: 3 }, rng, 0);
+    }
+    expect(phase(s)).toMatchObject({ type: 'missionResult', success: false, shieldGiven: false, potGain: 0 });
+    expect(s.history.at(-1)?.summary).toContain(`at ${burstAt} pumps`);
+    expect(s.pot).toBe(0);
+  });
+
+  it('The Balloon: a majority cash-in banks the money; past the target gives a Shield', () => {
+    const { s, rng } = toMission('balloon');
+    const mission = () => {
+      const ph = phase(s);
+      if (ph.type !== 'mission' || ph.mission.type !== 'balloon') throw new Error();
+      return ph.mission;
+    };
+    // Pump safely to exactly the target.
+    while (mission().pumps < 10) act(s, mission().order[mission().turn], { kind: 'pump', count: 1 }, rng, 0);
+    const half = s.order.length / 2;
+    for (const id of s.order.slice(0, half)) act(s, id, { kind: 'cash', on: true }, rng, 0);
+    expect(mission().cashVotes.length).toBe(half);
+    act(s, s.order[0], { kind: 'cash', on: false }, rng, 0);
+    act(s, s.order[half], { kind: 'cash', on: true }, rng, 0);
     expect(phase(s).type).toBe('mission');
-    tick(s, rng, 1000 + target);
-    expect(phase(s)).toMatchObject({ type: 'missionResult', success: true });
+    act(s, s.order[0], { kind: 'cash', on: true }, rng, 0);
+    expect(phase(s)).toMatchObject({ type: 'missionResult', success: true, potGain: 1000 });
+    expect(s.pot).toBe(1000);
+    expect(viewFor(s, s.order[0]).pot).toBe(1000);
   });
 
   it('Group Quiz: majority answer counts, Traitors see the answer, 3 of 5 passes', () => {

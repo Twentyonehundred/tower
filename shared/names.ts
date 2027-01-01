@@ -4,7 +4,7 @@ import type { MissionType, Phase } from './types.ts';
 export const MISSION_NAMES: Record<MissionType, string> = {
   envelopes: 'Sealed Envelopes',
   vault: 'The Vault',
-  hold: 'Hold the Line',
+  balloon: 'The Balloon',
   quiz: 'Group Quiz',
 };
 

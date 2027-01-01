@@ -11,7 +11,7 @@ Design and rules: see [DESIGN.md](DESIGN.md).
 - **Firebase Realtime Database**: stores each room. Each phone can read only its own view
   (`rooms/{code}/views/{uid}`), so roles and secret choices stay secret. Players sign in
   anonymously and automatically.
-- **No always-on server**: phones nudge the function (`tick`) while bots play, during Hold the Line, and occasionally to notice players who've gone away.
+- **No always-on server**: phones nudge the function (`tick`) while bots play and occasionally to notice players who've gone away.
 
 ## One-time Firebase setup
 1. Create a project at https://console.firebase.google.com (Analytics not needed).
@@ -36,7 +36,7 @@ npm test
 ## Testing as several people
 - **Same browser, several tabs:** add `&seat=2`, `&seat=3`, … to the URL. Each seat is a
   separate player. The lobby's *Settings & testing* section has a link that opens the next seat.
-- **Test table:** open `/?grid=6` (up to 12) to create a quick-mode game and see that many players side by side in one window, each one clickable. Add `&missions=vault` (or `envelopes`, `hold`, `quiz`, comma-separated) to test particular missions. The lobby also links to it.
+- **Test table:** open `/?grid=6` (up to 12) to create a quick-mode game and see that many players side by side in one window, each one clickable. Add `&missions=vault` (or `envelopes`, `balloon`, `quiz`, comma-separated) to test particular missions. The lobby also links to it.
 - **Bots:** *+ Add a bot* or *Fill to 8 with bots* in the lobby. Bots make random moves. Combined with
   *Quick timers* and a lower *Minimum players*, you can play a whole game alone in a minute or two.
 - Incognito windows and phones also work as separate players.

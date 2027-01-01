@@ -36,7 +36,7 @@ export interface Vote {
 }
 
 export type FinalChoice = 'end' | 'banish';
-export type MissionType = 'envelopes' | 'vault' | 'hold' | 'quiz';
+export type MissionType = 'envelopes' | 'vault' | 'balloon' | 'quiz';
 
 export interface QuizQuestion {
   q: string;
@@ -63,11 +63,20 @@ export type MissionPublic =
       attempts: { code: number[]; correct: boolean[] }[];
     }
   | {
-      type: 'hold';
-      holdingCount: number;
-      needed: number;
-      /** when everyone was holding and the clock started */
-      startedAt: number | null;
+      type: 'balloon';
+      /** turn order round the table */
+      order: string[];
+      /** index into order of whose turn it is */
+      turn: number;
+      pumps: number;
+      /** pumps needed for the mission to count as a success */
+      target: number;
+      /** money per pump, banked when the group cashes in */
+      pumpValue: number;
+      maxPerTurn: number;
+      log: { player: string; pumps: number }[];
+      /** players currently voting to cash in (public) */
+      cashVotes: string[];
     }
   | {
       type: 'quiz';
@@ -89,7 +98,7 @@ export type MissionPublic =
 export type MissionSecret =
   | { type: 'envelopes' }
   | { type: 'vault'; code: number[]; holders: string[][] }
-  | { type: 'hold'; holding: string[]; target: number; releasedAt: number | null }
+  | { type: 'balloon'; burstAt: number; hints: Record<string, [number, number]>; burstBy: string | null }
   | { type: 'quiz'; questions: QuizQuestion[]; results: boolean[] };
 
 export interface Objective {
@@ -112,7 +121,7 @@ export type Phase = PhaseBase &
     | { type: 'roleReveal' }
     | { type: 'missionBriefing'; mission: MissionType }
     | { type: 'mission'; mission: MissionPublic }
-    | { type: 'missionResult'; mission: MissionType; success: boolean; shieldGiven: boolean; summary: string }
+    | { type: 'missionResult'; mission: MissionType; success: boolean; shieldGiven: boolean; summary: string; potGain: number }
     | { type: 'discussion' }
     | { type: 'vote'; candidates: string[]; runoff: boolean }
     | {
@@ -155,7 +164,8 @@ export type Input =
   | { kind: 'next'; step?: string }
   | { kind: 'team'; ids: string[] }
   | { kind: 'vaultCode'; code: number[] }
-  | { kind: 'hold'; down: boolean };
+  | { kind: 'pump'; count: number }
+  | { kind: 'cash'; on: boolean };
 
 export interface ChatMessage {
   from: string;
@@ -188,6 +198,7 @@ export interface HistoryEntry {
   summary?: string;
   objective?: string | null;
   objectiveAchieved?: boolean | null;
+  potGain?: number;
 }
 
 export interface GameState {
@@ -215,6 +226,8 @@ export interface GameState {
   canRecruit: boolean;
   /** what happened, for the end-of-game summary */
   history: HistoryEntry[];
+  /** money won by the group so far; the winners take it at the end */
+  pot: number;
   /** a secret offer to become a Traitor, made tonight */
   offer: null | { target: string; ultimatum: boolean; fromCastle: boolean; response: boolean | null };
 }
@@ -234,6 +247,7 @@ export interface PublicPlayer {
 export interface View {
   code: string;
   settings: Settings;
+  pot: number;
   phase: Phase;
   endgame: boolean;
   players: PublicPlayer[];
@@ -249,7 +263,8 @@ export interface View {
     input: Input | null;
     /** mission details only this player gets */
     vaultDigits?: { position: number; digit: number; fake?: number }[];
-    holding?: boolean;
+    /** Balloon: Faithful get a range; Traitors get the exact burst point (lo === hi) */
+    balloonHint?: [number, number];
     /** a secret offer to join the Traitors, if one has been made to me tonight */
     offer?: { ultimatum: boolean; fromCastle: boolean; response: boolean | null };
   };

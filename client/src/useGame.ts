@@ -90,7 +90,6 @@ export function usePresence(code: string | null, uid: string | null, joined: boo
 /**
  * Nothing runs on a server between requests, so phones nudge the game along
  * with `tick` calls when something might have changed without anyone acting:
- *  - Hold the Line is running (its hidden end time needs checking),
  *  - bots are in the game (they move on their own),
  *  - otherwise, now and then, so players who've gone away stop holding things up.
  * One phone (the first connected person) does most of this; everyone else is
@@ -107,13 +106,12 @@ export function useTicker(view: View | null, offset: number) {
       if (!v || v.phase.type === 'lobby' || v.phase.type === 'over') return;
       const leader = v.players.find((p) => !p.bot && p.connected);
       const isLeader = !!v.me && leader?.id === v.me.id;
-      const holdRunning = v.phase.type === 'mission' && v.phase.mission.type === 'hold' && v.phase.mission.startedAt != null;
       const bots = v.players.some((p) => p.bot);
       const overdue = v.phase.deadline != null && Date.now() + offset > v.phase.deadline + 200;
 
       let every = isLeader ? 8000 : 25000;
       if (bots) every = isLeader ? 1200 : 10000;
-      if (holdRunning || overdue) every = isLeader ? 700 : 3000;
+      if (overdue) every = isLeader ? 700 : 3000;
 
       if (Date.now() - last.current >= every) {
         last.current = Date.now();

@@ -107,6 +107,16 @@ stay quiet, as a house rule.
   screen says the Traitors completed their objective, which is a clue in itself.
 - *Parked:* Clue, Seer, Dagger, Pierce and Whisper.
 
+### The pot
+Every mission pays money into a game-long **pot**, shown in the header at all times:
+- **Sealed Envelopes:** £1,500 if it succeeds.
+- **The Vault:** £2,000 / £1,500 / £1,000 if it opens on attempt 1 / 2 / 3.
+- **The Balloon:** whatever is cashed in (£100 per pump), even if short of the line.
+- **Group Quiz:** £400 per correct group answer.
+
+At the end the surviving Faithful split it, or the surviving Traitor(s) take it.
+It's for bragging rights, but it gives everyone a reason to push their luck.
+
 ## 5. Missions
 These rules apply to every mission:
 - Traitor and Faithful screens look the same.
@@ -132,11 +142,18 @@ and never runs the same mission twice in a row.
   There are 3 attempts, and each attempt shows which digits were right, so liars
   can be spotted.
 
-### 5.3 Hold the Line
-- Everyone holds a big button. The clock starts once everyone present is holding,
-  and the target time is hidden (20–45 s, or 6–12 s in quick mode).
-- If anyone lets go early, the mission fails: "Someone let go after 0:17", never
-  who. Switching away from the app counts as letting go.
+### 5.3 The Balloon
+- The balloon goes round the table in a random order. On your turn you pump it 1,
+  2 or 3 times, in front of everyone. Each pump is worth £100. If the person whose
+  turn it is is away (or a bot), anyone can pump for them.
+- It bursts at a hidden point between 12 and 26 pumps. Each Faithful privately
+  sees a range of 6–10 pumps that contains the burst point, different for each
+  player. **Traitors know the exact point.**
+- Anyone can vote **Cash in** at any time. Voters' names are shown, and votes can be
+  taken back. When more than half of the present, living players agree, the money
+  goes into the pot.
+- It succeeds only if cashed in at 10 pumps or more. A burst means no money and no
+  Shield, and everyone sees whose turn it burst on.
 
 ### 5.4 Group Quiz
 - 5 questions. Everyone answers privately, and the **most popular answer** counts
@@ -153,7 +170,8 @@ About half of missions come with one. Faithfuls are always told there *may* be o
   sure exactly one envelope is sabotaged.
 - **Vault:** make sure the first attempt is wrong, *or* let the Vault open only on
   the final attempt.
-- **Hold the Line:** make it fail, but not before 10 seconds (3 in quick mode).
+- **Balloon:** make it burst on a Faithful's turn, *or* let them cash in but no
+  more than 2 pumps past the line.
 - **Quiz:** make the group get question 3 wrong, *or* make the group score exactly 3.
 
 Traitors see their objective in the secret briefing, and whether they completed it
@@ -176,7 +194,7 @@ anonymous sign-in. No server stays running. See README.md for setup.
   changed, the function writes back exactly what it read, so routine nudges don't
   slow down other players' requests.
 - **No server running between requests:** phones nudge the game with `tick` while
-  bots are playing, during Hold the Line, and now and then so that players who've
+  bots are playing, when a deadline has passed, and now and then so that players who've
   gone away don't hold things up.
 - **Away players:** steps don't wait for anyone who is disconnected.
 - **Double presses:** turn buttons (reveal/next/continue) carry the step they were

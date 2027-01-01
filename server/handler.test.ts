@@ -102,7 +102,10 @@ function autopilot(v: View): Input | null {
       if (m.step === 'envelopes' && m.team.includes(me.id) && !me.input) return { kind: 'envelope', choice: 'succeed' };
     }
     if (m.type === 'vault' && m.keyholder === me.id) return { kind: 'vaultCode', code: Array(m.length).fill(0) };
-    if (m.type === 'hold' && !me.holding) return { kind: 'hold', down: true };
+    if (m.type === 'balloon') {
+      if (m.pumps >= m.target && !m.cashVotes.includes(me.id)) return { kind: 'cash', on: true };
+      if (m.pumps < m.target && m.order[m.turn] === me.id) return { kind: 'pump', count: 1 };
+    }
     if (m.type === 'quiz') return m.revealed ? { kind: 'next' } : me.input ? null : { kind: 'answer', option: 0 };
   }
   return null;

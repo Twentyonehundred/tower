@@ -8,7 +8,7 @@ import type { GameRequest } from '../../server/handler.ts';
 import { MISSION_NAMES, STALE_STEP, stepKey } from '../../shared/names.ts';
 import type { Input, MissionType } from '../../shared/types.ts';
 
-const MISSION_LIST: MissionType[] = ['envelopes', 'vault', 'hold', 'quiz'];
+const MISSION_LIST: MissionType[] = ['envelopes', 'vault', 'balloon', 'quiz'];
 
 // ---------- URL helpers (room code and test seat live in the URL) ----------
 
@@ -290,6 +290,11 @@ function Header({ ctx }: { ctx: Ctx }) {
         </div>
         <h1 className="phase-title">{PHASE_TITLES[ph.type]}</h1>
       </div>
+      {ph.type !== 'lobby' && (
+        <div className="pot-chip" title="The prize pot. The winners take it all.">
+          <span className="pot-label">Pot</span>£{view.pot.toLocaleString()}
+        </div>
+      )}
       {view.me && (
         <HoldToView label="Hold: role" className="role-chip">
           <RoleWord role={view.me.role} />
@@ -441,7 +446,7 @@ function Lobby({ ctx, onLeave }: { ctx: Ctx; onLeave: () => void }) {
             </button>
           </div>
           <label className="row">
-            Quick mode (fast bots, short Hold the Line)
+            Quick mode (fast bots)
             <input type="checkbox" checked={s.quick} onChange={(e) => send({ action: 'settings', code, patch: { quick: e.target.checked } })} />
           </label>
           <label className="row">

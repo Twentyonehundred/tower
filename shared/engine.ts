@@ -26,14 +26,25 @@ import type {
 } from './types.ts';
 
 export const MAX_PLAYERS = 16;
-export const MISSION_TYPES: MissionType[] = ['envelopes', 'vault', 'hold', 'quiz'];
+export const MISSION_TYPES: MissionType[] = ['envelopes', 'vault', 'balloon', 'quiz'];
 const QUIZ_LENGTH = 5;
 const QUIZ_PASS = 3;
 const VAULT_ATTEMPTS = 3;
 
+// Money each mission can add to the pot.
+export const PRIZES = {
+  envelopes: 1500,
+  /** by attempt number: opened first time, second, third */
+  vault: [2000, 1500, 1000],
+  quizPerCorrect: 400,
+  balloonPerPump: 100,
+};
+const BALLOON_TARGET = 10;
+const BALLOON_MAX_PER_TURN = 3;
+
 const PACE = {
-  normal: { botMin: 1500, botSpread: 4000, breakfastStep: 1500, holdMin: 20000, holdSpread: 25000, holdObjective: 10000 },
-  quick: { botMin: 300, botSpread: 1200, breakfastStep: 400, holdMin: 6000, holdSpread: 6000, holdObjective: 3000 },
+  normal: { botMin: 1500, botSpread: 4000, breakfastStep: 1500 },
+  quick: { botMin: 300, botSpread: 1200, breakfastStep: 400 },
 };
 const pace = (s: GameState) => PACE[s.settings.quick ? 'quick' : 'normal'];
 
@@ -122,6 +133,7 @@ export function createGame(code: string, now: number, settings?: Partial<Setting
     canRecruit: false,
     offer: null,
     history: [],
+    pot: 0,
   };
 }
 
@@ -182,6 +194,7 @@ function clearGame(s: GameState) {
   s.canRecruit = false;
   s.offer = null;
   s.history = [];
+  s.pot = 0;
 }
 
 export function startGame(s: GameState, rng: Rng, now: number): string | null {
@@ -284,18 +297,32 @@ function apply(s: GameState, p: Player, input: Input, rng: Rng, now: number): st
       return null;
     }
 
-    case 'hold': {
-      if (ph.type !== 'mission' || ph.mission.type !== 'hold') return 'Nothing to hold.';
+    case 'pump': {
+      if (ph.type !== 'mission' || ph.mission.type !== 'balloon') return 'There is no balloon right now.';
       const m = ph.mission;
-      const secret = s.missionSecret as Extract<MissionSecret, { type: 'hold' }>;
-      if (!p.alive) return 'You are out of the game.';
-      if (input.down) {
-        if (!secret.holding.includes(p.id)) secret.holding.push(p.id);
-      } else {
-        secret.holding = secret.holding.filter((id) => id !== p.id);
-        if (m.startedAt != null && secret.releasedAt == null) secret.releasedAt = now - m.startedAt;
+      const secret = s.missionSecret as Extract<MissionSecret, { type: 'balloon' }>;
+      const current = m.order[m.turn];
+      if (!canControl(s, current, p.id)) return "It's not your turn.";
+      const count = Math.floor(Number(input.count));
+      if (!(count >= 1 && count <= m.maxPerTurn)) return `Pump 1 to ${m.maxPerTurn} times.`;
+      for (let i = 0; i < count; i++) {
+        m.pumps++;
+        if (m.pumps >= secret.burstAt) {
+          secret.burstBy = current;
+          break;
+        }
       }
-      m.holdingCount = secret.holding.length;
+      m.log.push({ player: current, pumps: count });
+      if (secret.burstBy == null) m.turn = nextBalloonTurn(s, m);
+      return null;
+    }
+
+    case 'cash': {
+      if (ph.type !== 'mission' || ph.mission.type !== 'balloon') return 'There is no balloon right now.';
+      if (!p.alive) return 'You are out of the game.';
+      const m = ph.mission;
+      m.cashVotes = m.cashVotes.filter((id) => id !== p.id);
+      if (input.on) m.cashVotes = s.order.filter((id) => id === p.id || m.cashVotes.includes(id));
       return null;
     }
 
@@ -370,7 +397,7 @@ function next(s: GameState, p: Player, rng: Rng, now: number): string | null {
     const secret = s.missionSecret as Extract<MissionSecret, { type: 'quiz' }>;
     if (m.index + 1 >= m.total) {
       const success = m.score >= QUIZ_PASS;
-      finishMission(s, rng, now, success, `The group got ${m.score} of ${m.total} right${success ? '' : ` (needed ${QUIZ_PASS})`}.`);
+      finishMission(s, rng, now, success, `The group got ${m.score} of ${m.total} right${success ? '' : ` (needed ${QUIZ_PASS})`}.`, m.score * PRIZES.quizPerCorrect);
       return null;
     }
     m.index++;
@@ -671,7 +698,10 @@ const OBJECTIVES: Record<MissionType, Objective[]> = {
     { id: 'firstAttemptFails', text: 'Make sure the first attempt at the code is wrong.' },
     { id: 'lastAttemptOpens', text: 'Let the Vault open, but only on the final attempt.' },
   ],
-  hold: [{ id: 'failLate', text: "Make it fail, but don't let go too early. The longer you wait, the better." }],
+  balloon: [
+    { id: 'burstOnFaithful', text: 'Make the balloon burst on a Faithful player’s turn, not a Traitor’s.' },
+    { id: 'cashJustOver', text: 'Let them cash in, but no more than 2 pumps past the target. Keep the prize small.' },
+  ],
   quiz: [
     { id: 'q3Wrong', text: 'Make the group get question 3 wrong.' },
     { id: 'exactlyThree', text: 'Make the group score exactly 3. Just enough to pass.' },
@@ -715,10 +745,32 @@ function startMission(s: GameState, rng: Rng, now: number, type: MissionType) {
       s.missionSecret = { type, code, holders };
       break;
     }
-    case 'hold': {
-      const target = pace(s).holdMin + Math.floor(rng() * pace(s).holdSpread);
-      mission = { type, holdingCount: 0, needed: active(s).length, startedAt: null };
-      s.missionSecret = { type, holding: [], target, releasedAt: null };
+    case 'balloon': {
+      const target = BALLOON_TARGET;
+      const burstAt = target + 2 + Math.floor(rng() * 15); // 12 to 26 pumps
+      const hints: Record<string, [number, number]> = {};
+      for (const id of living) {
+        if (s.players[id].role === 'traitor') hints[id] = [burstAt, burstAt];
+        else {
+          // A range containing the burst point, placed differently for each player.
+          const width = 6 + Math.floor(rng() * 5);
+          const lo = Math.max(target - 2, burstAt - Math.floor(rng() * (width + 1)));
+          hints[id] = [lo, lo + width];
+        }
+      }
+      const order = aroundTheTable(s, living, rng);
+      mission = {
+        type,
+        order,
+        turn: 0,
+        pumps: 0,
+        target,
+        pumpValue: PRIZES.balloonPerPump,
+        maxPerTurn: BALLOON_MAX_PER_TURN,
+        log: [],
+        cashVotes: [],
+      };
+      s.missionSecret = { type, burstAt, hints, burstBy: null };
       break;
     }
     case 'quiz': {
@@ -750,6 +802,16 @@ function startMission(s: GameState, rng: Rng, now: number, type: MissionType) {
   setPhase(s, now, { type: 'mission', day: s.phase.day, mission });
 }
 
+/** The next player round the table who is still here (skipping anyone away). */
+function nextBalloonTurn(s: GameState, m: Extract<MissionPublic, { type: 'balloon' }>): number {
+  for (let step = 1; step <= m.order.length; step++) {
+    const i = (m.turn + step) % m.order.length;
+    const p = s.players[m.order[i]];
+    if (p.alive && present(p)) return i;
+  }
+  return (m.turn + 1) % m.order.length;
+}
+
 /** Mission steps that happen automatically. Returns true if anything changed. */
 function progressMission(s: GameState, rng: Rng, now: number): boolean {
   const ph = s.phase;
@@ -765,6 +827,7 @@ function progressMission(s: GameState, rng: Rng, now: number): boolean {
       now,
       sabotages === 0,
       sabotages === 0 ? 'Every envelope said Succeed.' : `${sabotages} envelope${sabotages === 1 ? ' was' : 's were'} sabotaged.`,
+      sabotages === 0 ? PRIZES.envelopes : 0,
       { sabotages },
     );
     return true;
@@ -773,32 +836,34 @@ function progressMission(s: GameState, rng: Rng, now: number): boolean {
   if (m.type === 'vault') {
     const last = m.attempts[m.attempts.length - 1];
     if (last?.correct.every(Boolean)) {
-      finishMission(s, rng, now, true, `The Vault opened on attempt ${m.attempts.length} of ${m.maxAttempts}.`);
+      finishMission(s, rng, now, true, `The Vault opened on attempt ${m.attempts.length} of ${m.maxAttempts}.`, PRIZES.vault[m.attempts.length - 1] ?? 0);
       return true;
     }
     if (m.attempts.length >= m.maxAttempts) {
       const code = (secret as Extract<MissionSecret, { type: 'vault' }>).code.join('');
-      finishMission(s, rng, now, false, `The Vault stayed locked. The code was ${code}.`);
+      finishMission(s, rng, now, false, `The Vault stayed locked. The code was ${code}.`, 0);
       return true;
     }
   }
 
-  if (m.type === 'hold' && secret?.type === 'hold') {
-    const waitingFor = active(s).map((p) => p.id);
-    m.needed = waitingFor.length;
-    if (m.startedAt == null) {
-      if (waitingFor.length > 0 && waitingFor.every((id) => secret.holding.includes(id))) {
-        m.startedAt = now;
-        return true;
-      }
-      return false;
-    }
-    if (secret.releasedAt != null) {
-      finishMission(s, rng, now, false, `Someone let go after ${formatSeconds(secret.releasedAt)}.`);
+  if (m.type === 'balloon' && secret?.type === 'balloon') {
+    if (secret.burstBy) {
+      finishMission(s, rng, now, false, `POP! The balloon burst on ${s.players[secret.burstBy].name}’s turn, at ${m.pumps} pumps.`, 0);
       return true;
     }
-    if (now - m.startedAt >= secret.target) {
-      finishMission(s, rng, now, true, `Everyone held on for ${formatSeconds(secret.target)}.`);
+    const voters = alive(s).filter((p) => present(p)).map((p) => p.id);
+    const votes = m.cashVotes.filter((id) => voters.includes(id)).length;
+    if (voters.length && votes > voters.length / 2) {
+      const banked = m.pumps * m.pumpValue;
+      const success = m.pumps >= m.target;
+      finishMission(
+        s,
+        rng,
+        now,
+        success,
+        `Cashed in at ${m.pumps} pumps${success ? '' : `, short of the ${m.target} needed`}. It would have burst at ${secret.burstAt}.`,
+        banked,
+      );
       return true;
     }
   }
@@ -829,7 +894,15 @@ function formatSeconds(ms: number) {
   return `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
 }
 
-function finishMission(s: GameState, rng: Rng, now: number, success: boolean, summary: string, extra: { sabotages?: number } = {}) {
+function finishMission(
+  s: GameState,
+  rng: Rng,
+  now: number,
+  success: boolean,
+  summary: string,
+  potGain: number,
+  extra: { sabotages?: number } = {},
+) {
   const ph = s.phase;
   if (ph.type !== 'mission') return;
   const m = ph.mission;
@@ -848,8 +921,11 @@ function finishMission(s: GameState, rng: Rng, now: number, success: boolean, su
     case 'lastAttemptOpens':
       achieved = m.type === 'vault' && success && m.attempts.length === m.maxAttempts;
       break;
-    case 'failLate':
-      achieved = secret?.type === 'hold' && secret.releasedAt != null && secret.releasedAt >= pace(s).holdObjective;
+    case 'burstOnFaithful':
+      achieved = secret?.type === 'balloon' && !!secret.burstBy && s.players[secret.burstBy].role === 'faithful';
+      break;
+    case 'cashJustOver':
+      achieved = m.type === 'balloon' && success && m.pumps <= m.target + 2;
       break;
     case 'q3Wrong':
       achieved = secret?.type === 'quiz' && secret.results[2] === false;
@@ -867,10 +943,12 @@ function finishMission(s: GameState, rng: Rng, now: number, success: boolean, su
     summary,
     objective: s.objective?.text ?? null,
     objectiveAchieved: s.objectiveAchieved,
+    potGain,
   });
+  s.pot += potGain;
   const shieldGiven = success && !achieved;
   if (shieldGiven) pick(alive(s), rng).shield = true;
-  setPhase(s, now, { type: 'missionResult', day: ph.day, mission: m.type, success, shieldGiven, summary });
+  setPhase(s, now, { type: 'missionResult', day: ph.day, mission: m.type, success, shieldGiven, summary, potGain });
 }
 
 // ---------- per-player view ----------
@@ -883,6 +961,7 @@ export function viewFor(s: GameState, playerId: string | null): View {
   const view: View = {
     code: s.code,
     settings: s.settings,
+    pot: s.pot,
     phase: publicPhase(s),
     endgame: s.endgame,
     players: s.order.map((id) => {
@@ -918,7 +997,7 @@ export function viewFor(s: GameState, playerId: string | null): View {
           return { position, digit, fake };
         });
     }
-    if (secret?.type === 'hold') view.me.holding = secret.holding.includes(me.id);
+    if (secret?.type === 'balloon' && secret.hints[me.id]) view.me.balloonHint = secret.hints[me.id];
   }
 
   if (isTraitor) {
@@ -980,11 +1059,6 @@ function hashStr(str: string): number {
   let h = 2166136261;
   for (let i = 0; i < str.length; i++) h = Math.imul(h ^ str.charCodeAt(i), 16777619);
   return h >>> 0;
-}
-
-/** When a phone should nudge the server even if nobody acts (null = no need). */
-export function needsTicking(s: GameState): boolean {
-  return s.phase.type === 'mission' && s.phase.mission.type === 'hold' && s.phase.mission.startedAt != null;
 }
 
 // ---------- presence ----------
@@ -1122,14 +1196,22 @@ function botInput(s: GameState, bot: Player, rng: Rng, now: number): Input | nul
         const code = secret.code.map((d) => (rng() < 0.85 ? d : Math.floor(rng() * 10)));
         return { kind: 'vaultCode', code };
       }
-      if (m.type === 'hold' && secret?.type === 'hold') {
-        const holding = secret.holding.includes(bot.id);
-        if (!holding && m.startedAt == null) return { kind: 'hold', down: true };
-        // Some Traitor bots let go partway through.
-        if (holding && traitor && m.startedAt != null && hashStr(bot.id + ph.id) % 2 === 0) {
-          const letGoAt = m.startedAt + (hashStr(bot.id) % Math.max(1, secret.target));
-          if (now >= letGoAt) return { kind: 'hold', down: false };
+      if (m.type === 'balloon' && secret?.type === 'balloon') {
+        const [lo, hi] = secret.hints[bot.id] ?? [m.target, m.target + 8];
+        // Cash-in votes, reconsidered whenever the balloon changes.
+        const wantCash = traitor ? m.pumps >= hi - 1 && rng() < 0.3 : m.pumps >= m.target && m.pumps + 2 >= lo;
+        if (wantCash !== m.cashVotes.includes(bot.id)) return { kind: 'cash', on: wantCash };
+        if (m.order[m.turn] === bot.id) {
+          if (traitor) {
+            const toBurst = secret.burstAt - m.pumps;
+            // Sometimes go for the burst, otherwise pump gently to look innocent.
+            if (toBurst <= m.maxPerTurn && hashStr(bot.id + ph.id) % 2 === 0) return { kind: 'pump', count: toBurst };
+            return { kind: 'pump', count: Math.max(1, Math.min(m.maxPerTurn, toBurst - 1)) };
+          }
+          const safe = lo - 1 - m.pumps;
+          return { kind: 'pump', count: Math.max(1, Math.min(m.maxPerTurn, safe)) };
         }
+        return null;
       }
       if (m.type === 'quiz' && !m.revealed && !has && secret?.type === 'quiz') {
         const right = secret.questions[m.index].answer;

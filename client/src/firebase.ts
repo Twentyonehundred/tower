@@ -40,7 +40,7 @@ export async function call(req: GameRequest): Promise<GameResponse> {
     req.action === 'tick' ||
     req.action === 'join' ||
     req.action === 'settings' ||
-    (req.action === 'act' && ['ready', 'vote', 'night', 'final', 'envelope', 'answer', 'hold', 'offer'].includes(req.input.kind));
+    (req.action === 'act' && ['ready', 'vote', 'night', 'final', 'envelope', 'answer', 'cash', 'offer'].includes(req.input.kind));
   for (let attempt = 0; attempt < (safe ? 2 : 1); attempt++) {
     try {
       const user = await signIn();

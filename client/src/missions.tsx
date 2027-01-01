@@ -1,7 +1,7 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { MISSION_NAMES } from '../../shared/names.ts';
 import type { MissionPublic, MissionType } from '../../shared/types.ts';
-import { Card, HoldToView, PlayerPicker, Progress, ReadyButton, Spotlight, alivePlayers, formatTime, isMe, type Ctx } from './ui.tsx';
+import { Card, HoldToView, PlayerPicker, Progress, ReadyButton, Spotlight, alivePlayers, isMe, type Ctx } from './ui.tsx';
 
 const RULES: Record<MissionType, string[]> = {
   envelopes: [
@@ -14,10 +14,10 @@ const RULES: Record<MissionType, string[]> = {
     'Say your digit out loud. A Keyholder enters the code, with 3 attempts.',
     'Each attempt shows which digits were right. Traitors may have lied about theirs…',
   ],
-  hold: [
-    'Everyone presses and holds the button on their phone.',
-    'The clock starts when everyone is holding. Keep holding until the hidden time runs out.',
-    'If anyone lets go early, the mission fails. You won’t be told who.',
+  balloon: [
+    'The balloon goes round the table. On your turn, pump it 1, 2 or 3 times. Every pump adds £100.',
+    'Everyone privately gets a rough idea of when it bursts. Traitors know exactly.',
+    'Anyone can vote to cash in at any time. Once more than half agree, the money goes in the pot. Pass 10 pumps to succeed. If it bursts, you get nothing.',
   ],
   quiz: [
     '5 questions. Everyone answers privately, and the most popular answer counts for the group.',
@@ -40,6 +40,7 @@ export function MissionBriefing({ ctx }: { ctx: Ctx }) {
             <li key={r}>{r}</li>
           ))}
         </ul>
+        <p className="reward">Every mission adds money to the pot. The winners take it all at the end.</p>
         <p className="reward">Succeed and a Shield will be secretly given to one player. It protects them from murder tonight.</p>
         <p className="muted small">The Traitors may have a secret objective. If they complete it, no Shield is given.</p>
       </Card>
@@ -83,8 +84,8 @@ export function MissionPlay({ ctx }: { ctx: Ctx }) {
       return <Envelopes ctx={ctx} m={m} />;
     case 'vault':
       return <Vault ctx={ctx} m={m} />;
-    case 'hold':
-      return <Hold ctx={ctx} m={m} />;
+    case 'balloon':
+      return <Balloon ctx={ctx} m={m} />;
     case 'quiz':
       return <Quiz ctx={ctx} m={m} />;
   }
@@ -257,55 +258,126 @@ function Vault({ ctx, m }: { ctx: Ctx; m: Extract<MissionPublic, { type: 'vault'
   );
 }
 
-// ---------- Hold the Line ----------
+// ---------- The Balloon ----------
 
-function Hold({ ctx, m }: { ctx: Ctx; m: Extract<MissionPublic, { type: 'hold' }> }) {
+function Balloon({ ctx, m }: { ctx: Ctx; m: Extract<MissionPublic, { type: 'balloon' }> }) {
   const me = ctx.view.me;
-  const [local, setLocal] = useState<boolean | null>(null);
-  const holdingRef = useRef(false);
-  const holding = local ?? !!me?.holding;
+  const hint = me?.balloonHint;
+  const traitor = !!ctx.view.traitor;
+  const current = m.order[m.turn];
+  const currentAway = !ctx.view.players.find((p) => p.id === current)?.connected;
+  const currentBot = !!ctx.view.players.find((p) => p.id === current)?.bot;
+  const myTurn = isMe(ctx, current) || (!!me?.alive && (currentAway || currentBot));
+  const [busy, setBusy] = useState(false);
+  const iVoted = !!me && m.cashVotes.includes(me.id);
+  const voters = alivePlayers(ctx).filter((p) => p.connected).length;
+  const needed = Math.floor(voters / 2) + 1;
+  const value = m.pumps * m.pumpValue;
+  // The balloon grows with each pump; past the target it starts to look tense.
+  const size = 56 + Math.min(m.pumps, 26) * 4;
+  const pastTarget = m.pumps >= m.target;
 
-  const set = (down: boolean) => {
-    if (holdingRef.current === down) return;
-    holdingRef.current = down;
-    setLocal(down);
-    ctx.act({ kind: 'hold', down }).finally(() => setLocal(null));
+  const pump = (count: number) => {
+    setBusy(true);
+    ctx.act({ kind: 'pump', count }).finally(() => setBusy(false));
   };
 
-  // Letting go of the phone (switching app, locking) counts as letting go.
-  useEffect(() => {
-    const release = () => document.hidden && set(false);
-    document.addEventListener('visibilitychange', release);
-    return () => document.removeEventListener('visibilitychange', release);
-  });
-
-  const started = m.startedAt != null;
   return (
-    <Card className="center">
-      <div className="eyebrow">{started ? 'Don’t let go!' : `${m.holdingCount} of ${m.needed} holding`}</div>
-      {started && <div className="big-timer">{formatTime(ctx.now - m.startedAt!)}</div>}
-      {me?.alive ? (
-        <button
-          className={`hold-button ${holding ? 'down' : ''}`}
-          onPointerDown={(e) => {
-            (e.target as HTMLElement).setPointerCapture?.(e.pointerId);
-            set(true);
-          }}
-          onPointerUp={() => set(false)}
-          onPointerCancel={() => set(false)}
-          onContextMenu={(e) => e.preventDefault()}
-        >
-          {holding ? (started ? 'Holding…' : 'Keep holding') : 'Press & hold'}
-        </button>
-      ) : (
-        <p>The players are holding the line…</p>
+    <>
+      <Card className="center">
+        <div className="eyebrow">The Balloon</div>
+        <div className="balloon-stage">
+          <div
+            className={`balloon ${pastTarget ? 'tense' : ''}`}
+            key={m.pumps}
+            style={{ width: size, height: size * 1.18 }}
+          >
+            <span className="balloon-count">{m.pumps}</span>
+          </div>
+          <div className="balloon-string" />
+        </div>
+        <div className="balloon-value">£{value.toLocaleString()}</div>
+        <div className="balloon-bar">
+          <div style={{ width: `${Math.min(100, (m.pumps / m.target) * 100)}%` }} />
+        </div>
+        <p className="muted small">
+          {pastTarget ? `Past the ${m.target}-pump line. Cash in now and it’s a success.` : `${m.target - m.pumps} more pump${m.target - m.pumps === 1 ? '' : 's'} to reach the line.`}
+        </p>
+      </Card>
+
+      <Card className="center">
+        <Spotlight ctx={ctx} id={current} caption={isMe(ctx, current) ? 'Your turn to pump' : 'Pumping now'} />
+        {myTurn && me?.alive ? (
+          <>
+            {!isMe(ctx, current) && <p className="muted small">{ctx.name(current)} is {currentBot ? 'a bot' : 'away'}, so anyone can pump for them.</p>}
+            <div className="pump-row">
+              {Array.from({ length: m.maxPerTurn }, (_, i) => i + 1).map((n) => (
+                <button key={n} className="pump" disabled={busy} onClick={() => pump(n)}>
+                  Pump ×{n}
+                </button>
+              ))}
+            </div>
+          </>
+        ) : (
+          <p className="muted small">Watch how much they pump. Does it match what they said?</p>
+        )}
+      </Card>
+
+      {hint && (
+        <Card>
+          <HoldToView label="Hold to see when it might burst">
+            {traitor ? (
+              <>
+                <div className="eyebrow traitor">You know exactly</div>
+                <div>It bursts on pump <b>{hint[0]}</b>.</div>
+              </>
+            ) : (
+              <>
+                <div className="eyebrow faithful">Your hint</div>
+                <div>
+                  It bursts somewhere between <b>{hint[0]}</b> and <b>{hint[1]}</b> pumps.
+                </div>
+                <div className="muted small">Everyone’s range is different. Share yours, or don’t.</div>
+              </>
+            )}
+          </HoldToView>
+        </Card>
       )}
-      <p className="muted small">
-        {started
-          ? 'The clock is running. Nobody knows when it ends.'
-          : 'The clock starts once everyone is holding. Keep your thumb on the button.'}
-      </p>
-    </Card>
+
+      <Card>
+        <div className="eyebrow">
+          Cash in: {m.cashVotes.length} of {needed} needed
+        </div>
+        {m.cashVotes.length ? (
+          <div className="chips">
+            {m.cashVotes.map((id) => (
+              <span key={id} className="chip">
+                {ctx.name(id)}
+              </span>
+            ))}
+          </div>
+        ) : (
+          <p className="muted small">Nobody wants to stop yet.</p>
+        )}
+        {me?.alive && (
+          <button className={iVoted ? 'secondary' : 'primary'} onClick={() => ctx.act({ kind: 'cash', on: !iVoted })}>
+            {iVoted ? 'Take back my vote' : `Cash in £${value.toLocaleString()}`}
+          </button>
+        )}
+        {m.log.length > 0 && (
+          <ul className="balloon-log small muted">
+            {m.log
+              .slice(-6)
+              .reverse()
+              .map((l, i) => (
+                <li key={m.log.length - i}>
+                  {ctx.name(l.player)} pumped ×{l.pumps}
+                </li>
+              ))}
+          </ul>
+        )}
+      </Card>
+    </>
   );
 }
 
@@ -383,6 +455,10 @@ export function MissionResult({ ctx }: { ctx: Ctx }) {
         <div className="eyebrow">{MISSION_NAMES[ph.mission]}</div>
         <h2 className={`title ${ph.success ? 'good' : 'bad'}`}>{ph.success ? 'Mission succeeded' : 'Mission failed'}</h2>
         <p>{ph.summary}</p>
+        <p className={`pot-gain ${ph.potGain ? 'good' : 'muted'}`}>
+          {ph.potGain ? `+£${ph.potGain.toLocaleString()} to the pot` : 'Nothing added to the pot'}
+        </p>
+        <div className="muted small">Pot now £{ctx.view.pot.toLocaleString()}</div>
         <p className="reward">
           {ph.shieldGiven
             ? '🛡 A Shield has been secretly given to one player.'
