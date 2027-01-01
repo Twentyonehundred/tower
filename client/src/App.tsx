@@ -46,10 +46,10 @@ export function App() {
   const offset = useServerOffset();
   const now = useNow(offset);
   const { view, status } = useRoom(code, uid);
-  usePresence(code, uid, !!view?.me);
+  usePresence(code, uid, !!view?.me || !!view?.hostView);
   useTicker(view, offset);
   useTurnBuzz(view);
-  useWakeLock(!!view?.me && view.phase.type !== 'over');
+  useWakeLock((!!view?.me || !!view?.hostView) && view?.phase.type !== 'over');
   const online = useOnline();
 
   useEffect(() => {
@@ -111,7 +111,7 @@ export function App() {
     const name = (id: string | null | undefined) => view.players.find((p) => p.id === id)?.name ?? '?';
     const act = async (input: Input) => {
       // Turn buttons say which step they were pressed for, so double taps only count once.
-      const tagged = input.kind === 'reveal' || input.kind === 'next' || input.kind === 'continue' ? { ...input, step: stepKey(view.phase) } : input;
+      const tagged = ['reveal', 'next', 'continue', 'advance'].includes(input.kind) ? { ...input, step: stepKey(view.phase) } : input;
       const instant = ['ready', 'vote', 'night', 'final', 'envelope', 'answer'].includes(input.kind);
       if (instant) setPending({ phaseId: view.phase.id, input });
       const ok = await send({ action: 'act', code: view.code, input: tagged });
@@ -123,7 +123,7 @@ export function App() {
   }
 
   return (
-    <div className={`app ${embedded ? 'embedded' : ''} ${view && !view.me && view.phase.type !== 'lobby' ? 'spectator' : ''} phase-${view?.phase.type ?? 'home'}`}>
+    <div className={`app ${embedded ? 'embedded' : ''} ${view && !view.me && !view.hostView && view.phase.type !== 'lobby' ? 'spectator' : ''} phase-${view?.phase.type ?? 'home'}`}>
       {seat && !embedded && <div className="seat-badge">seat {seat}</div>}
       {!online && <div className="offline">Connection lost. Reconnecting…</div>}
       {body}
@@ -271,7 +271,7 @@ function Game({ ctx, onLeave }: { ctx: Ctx; onLeave: () => void }) {
       {view.me && !view.me.alive && ph.type !== 'over' && (
         <div className="banner">You’re out of the game. Watch, but keep quiet 🤫</div>
       )}
-      {!view.me && <div className="banner">You’re watching this game.</div>}
+      {!view.me && !view.hostView && <div className="banner">You’re watching this game.</div>}
       <PhaseScreen ctx={ctx} />
       <Players ctx={ctx} />
     </>
@@ -295,6 +295,7 @@ function Header({ ctx }: { ctx: Ctx }) {
           <span className="pot-label">Pot</span>£{view.pot.toLocaleString()}
         </div>
       )}
+      {view.hostView && <div className="host-chip">Host</div>}
       {view.me && (
         <HoldToView label="Hold: role" className="role-chip">
           <RoleWord role={view.me.role} />
@@ -315,6 +316,8 @@ function Lobby({ ctx, onLeave }: { ctx: Ctx; onLeave: () => void }) {
   const n = view.players.length;
   const s = view.settings;
   const nextSeat = Number(String(seat).replace(/\D/g, '') || 1) + 1;
+  const isHost = !!view.hostView;
+  const canManage = !!view.me || isHost;
 
   useEffect(() => {
     QRCode.toDataURL(joinLink(code), { margin: 1, width: 480, color: { dark: '#1a1420', light: '#f3ead8' } }).then(setQr);
@@ -330,7 +333,35 @@ function Lobby({ ctx, onLeave }: { ctx: Ctx; onLeave: () => void }) {
         <div className="muted small">Scan to join, or go to {location.host} and enter the code</div>
       </section>
 
-      {!view.me && (
+      {view.host ? (
+        <section className="card host-card">
+          <div className="row">
+            <span>
+              <span className="eyebrow">Host</span> {isHost ? 'You' : view.host.name}
+            </span>
+            {canManage && (
+              <button className="small-btn" onClick={() => send({ action: 'host', code, on: false })}>
+                {isHost ? 'Play instead' : 'No host'}
+              </button>
+            )}
+          </div>
+          <p className="muted small">
+            The host doesn’t play. They run the game like the presenter: moving things on, revealing votes, and they can see who the
+            Traitors are. No timers with a host.
+          </p>
+        </section>
+      ) : (
+        view.me && (
+          <section className="card">
+            <button className="secondary" onClick={() => send({ action: 'host', code, on: true })}>
+              I’ll be the host instead of playing
+            </button>
+            <p className="muted small">Optional. A host runs the game like the presenter and can see who the Traitors are.</p>
+          </section>
+        )
+      )}
+
+      {!view.me && !isHost && (
         <section className="card">
           <label>
             Your name
@@ -365,7 +396,7 @@ function Lobby({ ctx, onLeave }: { ctx: Ctx; onLeave: () => void }) {
                 {p.id === view.me?.id && <span className="muted"> (you)</span>}
                 {!p.bot && !p.connected && <span className="away"> away</span>}
               </span>
-              {view.me && (
+              {canManage && (
                 <button className="small-btn" aria-label={`Remove ${p.name}`} onClick={() => send({ action: 'remove', code, playerId: p.id })}>
                   ✕
                 </button>
@@ -373,14 +404,14 @@ function Lobby({ ctx, onLeave }: { ctx: Ctx; onLeave: () => void }) {
             </li>
           ))}
         </ul>
-        {view.me && (
+        {canManage && (
           <button className="primary" disabled={n < s.minPlayers} onClick={() => send({ action: 'start', code })}>
             {n < s.minPlayers ? `Waiting for ${s.minPlayers - n} more` : `Start the game with ${n}`}
           </button>
         )}
       </section>
 
-      {view.me && (
+      {canManage && (
         <details className="card">
           <summary>Settings &amp; testing</summary>
           <label className="row">

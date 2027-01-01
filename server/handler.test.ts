@@ -104,7 +104,7 @@ function autopilot(v: View): Input | null {
     if (m.type === 'vault' && m.keyholder === me.id) return { kind: 'vaultCode', code: Array(m.length).fill(0) };
     if (m.type === 'balloon') {
       if (m.pumps >= m.target && !m.cashVotes.includes(me.id)) return { kind: 'cash', on: true };
-      if (m.pumps < m.target && m.order[m.turn] === me.id) return { kind: 'pump', count: 1 };
+      if (m.order[m.turn] === me.id) return { kind: 'pump', count: 1 };
     }
     if (m.type === 'quiz') return m.revealed ? { kind: 'next' } : me.input ? null : { kind: 'answer', option: 0 };
   }

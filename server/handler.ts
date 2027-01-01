@@ -11,11 +11,13 @@ import {
   removePlayer,
   resetToLobby,
   runBots,
+  setHost,
   startGame,
   tick,
   traitorChat,
   updateSettings,
   viewFor,
+  whisper,
 } from '../shared/engine.ts';
 import type { GameState, Input, MissionType, Settings } from '../shared/types.ts';
 
@@ -47,6 +49,8 @@ export type GameRequest =
   | { action: 'start'; code: string }
   | { action: 'act'; code: string; input: Input }
   | { action: 'chat'; code: string; text: string }
+  | { action: 'whisper'; code: string; to: string; text: string }
+  | { action: 'host'; code: string; on: boolean }
   | { action: 'tick'; code: string }
   | { action: 'reset'; code: string };
 
@@ -66,6 +70,7 @@ function randomId(rng: () => number) {
 function serialize(s: GameState, now: number): Room {
   const views: Record<string, string> = {};
   for (const id of s.order) if (!s.players[id].bot) views[id] = JSON.stringify(viewFor(s, id));
+  if (s.host) views[s.host.id] = JSON.stringify(viewFor(s, s.host.id));
   return { state: JSON.stringify(s), public: JSON.stringify(viewFor(s, null)), views, updatedAt: now };
 }
 
@@ -114,7 +119,7 @@ export async function handle(
     const t = now();
     const s = normalize(JSON.parse(room.state), t);
     applyPresence(s, room.presence ?? {}, t);
-    const member = !!s.players[uid];
+    const member = !!s.players[uid] || s.host?.id === uid;
     const needsMember = req.action !== 'join' && req.action !== 'tick';
     if (needsMember && !member) {
       error = 'You are not in this game.';
@@ -149,6 +154,12 @@ export async function handle(
         break;
       case 'chat':
         error = traitorChat(s, uid, String(req.text ?? ''), t);
+        break;
+      case 'whisper':
+        error = whisper(s, uid, String(req.to ?? ''), String(req.text ?? ''), t);
+        break;
+      case 'host':
+        error = setHost(s, uid, !!req.on, t);
         break;
       case 'reset':
         if (s.phase.type !== 'over' && s.phase.type !== 'lobby') error = 'The game is still going.';

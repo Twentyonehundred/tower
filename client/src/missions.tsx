@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { MISSION_NAMES } from '../../shared/names.ts';
 import type { MissionPublic, MissionType } from '../../shared/types.ts';
-import { Card, HoldToView, PlayerPicker, Progress, ReadyButton, Spotlight, alivePlayers, isMe, type Ctx } from './ui.tsx';
+import { Card, HoldToView, PlayerPicker, Progress, ReadyButton, Spotlight, alivePlayers, isMe, MoveOn, type Ctx } from './ui.tsx';
 
 const RULES: Record<MissionType, string[]> = {
   envelopes: [
@@ -431,9 +431,7 @@ function Quiz({ ctx, m }: { ctx: Ctx; m: Extract<MissionPublic, { type: 'quiz' }
                 : `The group said ${LETTERS[r.majority]}. Wrong, it was ${LETTERS[r.correct]}.`}
             {r.randomTieBreak && <span className="muted small"> (tied, so chance picked the group answer)</span>}
           </p>
-          <button className="primary" onClick={() => ctx.act({ kind: 'next' })}>
-            {m.index + 1 >= m.total ? 'See the result' : 'Next question'}
-          </button>
+          <MoveOn ctx={ctx} kind="next" label={m.index + 1 >= m.total ? 'See the result' : 'Next question'} />
         </>
       ) : (
         <Progress ctx={ctx} verb="answered" />
@@ -484,10 +482,7 @@ export function MissionResult({ ctx }: { ctx: Ctx }) {
         </Card>
       )}
       <Card>
-        <button className="primary" onClick={() => ctx.act({ kind: 'continue' })}>
-          Go to the Round Table
-        </button>
-        <p className="muted small center-text">Anyone can press this once the group is ready.</p>
+        <MoveOn ctx={ctx} label="Go to the Round Table" />
       </Card>
     </>
   );

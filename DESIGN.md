@@ -30,6 +30,17 @@ Lobby settings:
 
 Roles are dealt at random. Traitors see who the other Traitors are.
 
+### Host mode (optional)
+One person can press **"I'll be the host instead of playing"** in the lobby. They
+leave the player list and run the game like the presenter:
+- a gold host panel always shows the one thing to press next (start the mission,
+  open the vote, reveal a vote, next person, reveal the banished player's role…);
+- they can skip waiting for "ready" presses;
+- they can hold a box to see who the Traitors are (and the Traitors' objective);
+- there's no Round Table timer, and players can't move steps on themselves.
+
+If the host's phone goes away, the game falls back to players moving on by majority.
+
 ## 3. The daily loop
 ```
 LOBBY → ROLE REVEAL → [ MISSION → ROUND TABLE → NIGHT → BREAKFAST ] → … → ENDGAME → RESULTS
@@ -40,12 +51,17 @@ Each player holds a box to see their role. Everyone presses "I know my role" to
 continue. The header has a small "Hold: role" button for checking again at any time.
 
 ### Mission
-The steps are briefing (everyone ready) → play → result (anyone presses Continue).
+The steps are briefing (everyone ready) → play → result (majority presses Continue).
+
+### Moving on
+Buttons that move everyone on (Continue, Go to the Round Table, Next question…)
+need **more than half** of the players still in (and here) to press them. Names of
+who has pressed are shown. In host mode only the host presses these.
 See section 5.
 
 ### Round Table
-1. **Discussion:** there's no timer. Everyone presses "I'm ready to vote" when
-   they're done talking.
+1. **Discussion:** a 2-minute timer (20 s in quick mode; none with a host).
+   Voting opens when everyone presses "I'm ready to vote", or the time runs out.
 2. **Secret vote:** each player picks someone and can change their mind until
    everyone has voted.
 3. **Going round the table:** players speak in seating order (join order),
@@ -56,10 +72,15 @@ See section 5.
 4. **Ties:** there's a re-vote between only the tied players. If that ties too,
    the app picks one at random.
 5. **Banishment:** the banished player gives their final words, then presses
-   **Reveal my role**, which shows it on every phone. Anyone then presses
+   **Reveal my role**, which shows it on every phone. Then a majority presses
    Continue. In the endgame, banished players' roles stay hidden by default.
 
 If the person whose turn it is is a bot or away, anyone can press for them.
+
+**Messages:** from the mission result until the end of the Round Table, every
+living player has the same Messages box: private messages to any other player,
+"My notes" (only you see them), and for Traitors a Traitors' chat (which also works
+at night). So typing at the table doesn't give a Traitor away.
 
 ### Night
 Everyone does something on their phone, so nobody stands out by tapping.

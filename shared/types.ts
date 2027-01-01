@@ -165,10 +165,20 @@ export type Input =
   | { kind: 'team'; ids: string[] }
   | { kind: 'vaultCode'; code: number[] }
   | { kind: 'pump'; count: number }
-  | { kind: 'cash'; on: boolean };
+  | { kind: 'cash'; on: boolean }
+  /** host only: move on from a step that's waiting for everyone to be ready */
+  | { kind: 'advance'; step?: string };
 
 export interface ChatMessage {
   from: string;
+  text: string;
+  at: number;
+}
+
+/** A private message between two players (to === from means a note to self). */
+export interface Whisper {
+  from: string;
+  to: string;
   text: string;
   at: number;
 }
@@ -211,6 +221,11 @@ export interface GameState {
   inputs: Record<string, Input>;
   endgame: boolean;
   traitorChat: ChatMessage[];
+  whispers: Whisper[];
+  /** who has pressed to move on from the current step (needs a majority) */
+  moveOn: { step: string; ids: string[] };
+  /** Host mode: someone who runs the game instead of playing ("Claudia") */
+  host: { id: string; name: string; connected: boolean } | null;
   log: LogEntry[];
   suspicions: Suspicion[];
   nextPhaseId: number;
@@ -277,6 +292,16 @@ export interface View {
     quizAnswer?: number;
     canRecruit?: boolean;
     offer?: { target: string; ultimatum: boolean; response: boolean | null };
+  };
+  /** private messages to or from me */
+  whispers?: Whisper[];
+  /** who has pressed to move on from this step, and how many are needed */
+  moveOn: { ids: string[]; needed: number };
+  host: { id: string; name: string; connected: boolean } | null;
+  /** only for the host */
+  hostView?: {
+    roles: Record<string, Role | null>;
+    objective: string | null;
   };
   /** only present when the game is over */
   suspicions?: Suspicion[];

@@ -127,3 +127,32 @@ export function formatTime(ms: number) {
   const s = Math.max(0, Math.floor(ms / 1000));
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 }
+
+/**
+ * The shared "move on" button. It needs more than half of the players to press it,
+ * or the host to press it in host mode.
+ */
+export function MoveOn({ ctx, label, kind = 'continue' }: { ctx: Ctx; label: string; kind?: 'continue' | 'next' }) {
+  const { view } = ctx;
+  const me = view.me;
+  if (view.host?.connected) {
+    if (view.hostView) return null; // the host uses their own panel
+    return <p className="muted small center-text">Waiting for {view.host.name} (the host) to move on.</p>;
+  }
+  const pressed = !!me && view.moveOn.ids.includes(me.id);
+  const count = view.moveOn.ids.length;
+  return (
+    <>
+      {me?.alive && (
+        <button className={pressed ? 'secondary' : 'primary'} disabled={pressed} onClick={() => ctx.act({ kind })}>
+          {pressed ? 'Waiting for the others…' : label}
+        </button>
+      )}
+      <p className="muted small center-text">
+        {count
+          ? `${count} of ${view.moveOn.needed} needed: ${view.moveOn.ids.map((id) => (isMe(ctx, id) ? 'you' : ctx.name(id))).join(', ')}`
+          : `Moves on when ${view.moveOn.needed} players have pressed.`}
+      </p>
+    </>
+  );
+}

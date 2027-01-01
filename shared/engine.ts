@@ -43,8 +43,8 @@ const BALLOON_TARGET = 10;
 const BALLOON_MAX_PER_TURN = 3;
 
 const PACE = {
-  normal: { botMin: 1500, botSpread: 4000, breakfastStep: 1500 },
-  quick: { botMin: 300, botSpread: 1200, breakfastStep: 400 },
+  normal: { botMin: 1500, botSpread: 4000, breakfastStep: 1500, discussionMs: 120_000 },
+  quick: { botMin: 300, botSpread: 1200, breakfastStep: 400, discussionMs: 20_000 },
 };
 const pace = (s: GameState) => PACE[s.settings.quick ? 'quick' : 'normal'];
 
@@ -82,10 +82,10 @@ function allSubmitted(s: GameState, ids: string[]): boolean {
 }
 const allActiveSubmitted = (s: GameState) => allSubmitted(s, alive(s).map((p) => p.id));
 
-/** The person whose turn it is presses the button, unless they're a bot or away. */
+/** The person whose turn it is presses the button, unless they're a bot or away. The host can always. */
 function canControl(s: GameState, speaker: string, actor: string): boolean {
   const p = s.players[speaker];
-  return actor === speaker || !p || !present(p) || p.bot;
+  return actor === speaker || actor === s.host?.id || !p || !present(p) || p.bot;
 }
 
 type PhaseInit = Phase extends infer P
@@ -134,6 +134,9 @@ export function createGame(code: string, now: number, settings?: Partial<Setting
     offer: null,
     history: [],
     pot: 0,
+    whispers: [],
+    moveOn: { step: '', ids: [] },
+    host: null,
   };
 }
 
@@ -195,6 +198,8 @@ function clearGame(s: GameState) {
   s.offer = null;
   s.history = [];
   s.pot = 0;
+  s.whispers = [];
+  s.moveOn = { step: '', ids: [] };
 }
 
 export function startGame(s: GameState, rng: Rng, now: number): string | null {
@@ -209,6 +214,25 @@ export function startGame(s: GameState, rng: Rng, now: number): string | null {
   return null;
 }
 
+/**
+ * Host mode: a player steps out of the game to run it, like Claudia.
+ * Turning it off puts the host back in as a player (anyone can turn it off in the lobby).
+ */
+export function setHost(s: GameState, id: string, on: boolean, now: number): string | null {
+  if (s.phase.type !== 'lobby') return 'The host can only change in the lobby.';
+  if (on) {
+    if (s.host) return s.host.id === id ? null : `${s.host.name} is already the host.`;
+    const p = s.players[id];
+    if (!p || p.bot) return 'Join the game first.';
+    s.host = { id, name: p.name, connected: true };
+    return removePlayer(s, id);
+  }
+  if (!s.host) return null;
+  const was = s.host;
+  s.host = null;
+  return was.id === id ? addPlayer(s, { id, name: was.name, token: '' }, now) : null;
+}
+
 /** Back to the lobby with the same players. */
 export function resetToLobby(s: GameState, now: number) {
   clearGame(s);
@@ -219,8 +243,9 @@ export function resetToLobby(s: GameState, now: number) {
 
 export function act(s: GameState, playerId: string, input: Input, rng: Rng, now: number): string | null {
   const p = s.players[playerId];
-  if (!p) return 'You are not in this game.';
-  const err = apply(s, p, input, rng, now);
+  const isHost = !!s.host && s.host.id === playerId;
+  if (!p && !isHost) return 'You are not in this game.';
+  const err = isHost ? hostApply(s, playerId, input, rng, now) : apply(s, p, input, rng, now);
   if (err) return err;
   s.lastChange = now;
   tick(s, rng, now);
@@ -338,9 +363,45 @@ function apply(s: GameState, p: Player, input: Input, rng: Rng, now: number): st
     case 'next':
     case 'continue':
       if (input.step && input.step !== stepKey(ph)) return STALE_STEP;
-      return input.kind === 'reveal' ? reveal(s, p) : input.kind === 'next' ? next(s, p, rng, now) : cont(s, rng, now);
+      if (input.kind === 'reveal') return reveal(s, p.id);
+      if (input.kind === 'next' && !isQuiz(ph)) return next(s, p.id);
+      return pressMoveOn(s, p, rng, now);
+
+    case 'advance':
+      return 'Only the host can do that.';
   }
   return 'Unknown action.';
+}
+
+/** Host mode is on and the host is here (if their phone goes away, players take over). */
+const hosting = (s: GameState) => !!s.host && s.host.connected;
+
+const isQuiz = (ph: Phase) => ph.type === 'mission' && ph.mission.type === 'quiz';
+const READY_PHASES = ['roleReveal', 'missionBriefing', 'discussion', 'breakfast'];
+
+/** The host (Claudia) runs the game: moves steps on and can press any turn button. */
+function hostApply(s: GameState, hostId: string, input: Input, rng: Rng, now: number): string | null {
+  const ph = s.phase;
+  if (!['continue', 'next', 'reveal', 'advance'].includes(input.kind)) return 'The host doesn’t play.';
+  if ('step' in input && input.step && input.step !== stepKey(ph)) return STALE_STEP;
+  switch (input.kind) {
+    case 'reveal':
+      return reveal(s, hostId);
+    case 'next':
+      if (!isQuiz(ph)) return next(s, hostId);
+    // falls through: the quiz's "Next question" is a move-on
+    case 'continue': {
+      const blocked = moveOnBlocked(s);
+      if (blocked) return blocked;
+      doMoveOn(s, rng, now);
+      return null;
+    }
+    case 'advance':
+      if (!READY_PHASES.includes(ph.type)) return 'Nothing to move on from.';
+      advance(s, rng, now);
+      return null;
+  }
+  return 'The host doesn’t play.';
 }
 
 function store(s: GameState, p: Player, input: Input): null {
@@ -348,17 +409,17 @@ function store(s: GameState, p: Player, input: Input): null {
   return null;
 }
 
-function reveal(s: GameState, p: Player): string | null {
+function reveal(s: GameState, actor: string): string | null {
   const ph = s.phase;
   if (ph.type === 'voteReveal') {
     if (ph.done || ph.revealed) return 'Already revealed.';
-    if (!canControl(s, ph.votes[ph.cursor].voter, p.id)) return "It's not your turn.";
+    if (!canControl(s, ph.votes[ph.cursor].voter, actor)) return "It's not your turn.";
     ph.revealed = true;
     return null;
   }
   if (ph.type === 'banishReveal') {
     if (ph.revealed) return 'Already revealed.';
-    if (!canControl(s, ph.playerId, p.id)) return 'Only the banished player can reveal their role.';
+    if (!canControl(s, ph.playerId, actor)) return 'Only the banished player can reveal their role.';
     ph.revealed = true;
     const b = s.players[ph.playerId];
     if (!ph.hidden) b.revealedRole = b.role;
@@ -366,18 +427,18 @@ function reveal(s: GameState, p: Player): string | null {
   }
   if (ph.type === 'finalReveal') {
     if (ph.done || ph.revealed) return 'Already revealed.';
-    if (!canControl(s, ph.order[ph.cursor].player, p.id)) return "It's not your turn.";
+    if (!canControl(s, ph.order[ph.cursor].player, actor)) return "It's not your turn.";
     ph.revealed = true;
     return null;
   }
   return 'Nothing to reveal.';
 }
 
-function next(s: GameState, p: Player, rng: Rng, now: number): string | null {
+function next(s: GameState, actor: string): string | null {
   const ph = s.phase;
   if (ph.type === 'voteReveal') {
     if (ph.done || !ph.revealed) return 'Reveal the vote first.';
-    if (!canControl(s, ph.votes[ph.cursor].voter, p.id)) return "It's not your turn.";
+    if (!canControl(s, ph.votes[ph.cursor].voter, actor)) return "It's not your turn.";
     ph.cursor++;
     ph.revealed = false;
     if (ph.cursor >= ph.votes.length) ph.done = true;
@@ -385,65 +446,132 @@ function next(s: GameState, p: Player, rng: Rng, now: number): string | null {
   }
   if (ph.type === 'finalReveal') {
     if (ph.done || !ph.revealed) return 'Reveal first.';
-    if (!canControl(s, ph.order[ph.cursor].player, p.id)) return "It's not your turn.";
+    if (!canControl(s, ph.order[ph.cursor].player, actor)) return "It's not your turn.";
     ph.cursor++;
     ph.revealed = false;
     if (ph.cursor >= ph.order.length) ph.done = true;
     return null;
   }
+  return 'Nothing to move on from.';
+}
+
+/** The Round Table talk. Voting opens when everyone's ready, or when the timer runs out (no timer with a host). */
+function openDiscussion(s: GameState, now: number, day: number) {
+  setPhase(s, now, { type: 'discussion', day, deadline: hosting(s) ? null : now + pace(s).discussionMs });
+}
+
+/** Why the shared "move on" buttons can't be pressed yet, or null if they can. */
+function moveOnBlocked(s: GameState): string | null {
+  const ph = s.phase;
+  switch (ph.type) {
+    case 'missionResult':
+    case 'finalVoteResult':
+      return null;
+    case 'voteReveal':
+      return ph.done ? null : 'Not everyone has revealed their vote yet.';
+    case 'banishReveal':
+      return ph.revealed ? null : 'Waiting for the banished player to reveal their role.';
+    case 'finalReveal':
+      return ph.done ? null : 'Not everyone has revealed yet.';
+    case 'mission':
+      if (ph.mission.type === 'quiz') return ph.mission.revealed ? null : 'Not everyone has answered yet.';
+  }
+  return 'Nothing to continue.';
+}
+
+/** How many presses move things on: more than half of the players still in and here. */
+export function moveOnNeeded(s: GameState): number {
+  return Math.floor(active(s).length / 2) + 1;
+}
+
+function moveOnCount(s: GameState): number {
+  if (s.moveOn.step !== stepKey(s.phase)) return 0;
+  return s.moveOn.ids.filter((id) => s.players[id]?.alive && present(s.players[id])).length;
+}
+
+function pressMoveOn(s: GameState, p: Player, rng: Rng, now: number): string | null {
+  const blocked = moveOnBlocked(s);
+  if (blocked) return blocked;
+  if (hosting(s)) return `${s.host!.name} (the host) moves the game on.`;
+  if (!p.alive) return 'You are out of the game.';
+  const key = stepKey(s.phase);
+  if (s.moveOn.step !== key) s.moveOn = { step: key, ids: [] };
+  if (s.moveOn.ids.includes(p.id)) return STALE_STEP; // already pressed: nothing changes (quietly ignored)
+  s.moveOn.ids.push(p.id);
+  return null; // tick() moves on once there's a majority
+}
+
+/** Moves on once a majority has pressed (checked on every tick, so it still works if someone leaves). */
+function checkMoveOn(s: GameState, rng: Rng, now: number): boolean {
+  if (hosting(s) || moveOnBlocked(s) || moveOnCount(s) < moveOnNeeded(s)) return false;
+  doMoveOn(s, rng, now);
+  return true;
+}
+
+function doMoveOn(s: GameState, rng: Rng, now: number) {
+  const ph = s.phase;
+  s.moveOn = { step: '', ids: [] };
+  switch (ph.type) {
+    case 'missionResult':
+      openDiscussion(s, now, ph.day);
+      return;
+    case 'voteReveal':
+      if (ph.banished == null) openVote(s, now, ph.tied, true);
+      else banish(s, now, ph.banished);
+      return;
+    case 'banishReveal':
+      afterBanishment(s, now, rng);
+      return;
+    case 'finalVoteResult':
+      if (ph.unanimous) finalReveal(s, rng, now);
+      else openDiscussion(s, now, ph.day);
+      return;
+    case 'finalReveal':
+      finish(s, now);
+      return;
+  }
   if (ph.type === 'mission' && ph.mission.type === 'quiz') {
     const m = ph.mission;
-    if (!m.revealed) return 'Not everyone has answered yet.';
     const secret = s.missionSecret as Extract<MissionSecret, { type: 'quiz' }>;
     if (m.index + 1 >= m.total) {
       const success = m.score >= QUIZ_PASS;
       finishMission(s, rng, now, success, `The group got ${m.score} of ${m.total} right${success ? '' : ` (needed ${QUIZ_PASS})`}.`, m.score * PRIZES.quizPerCorrect);
-      return null;
+      return;
     }
     m.index++;
     const q = secret.questions[m.index];
     m.question = { q: q.q, options: q.options };
     m.revealed = null;
     s.inputs = {};
-    return null;
+    s.lastChange = now;
+    return;
   }
-  return 'Nothing to move on from.';
-}
-
-function cont(s: GameState, rng: Rng, now: number): string | null {
-  const ph = s.phase;
-  switch (ph.type) {
-    case 'missionResult':
-      setPhase(s, now, { type: 'discussion', day: ph.day });
-      return null;
-    case 'voteReveal':
-      if (!ph.done) return 'Not everyone has revealed their vote yet.';
-      if (ph.banished == null) openVote(s, now, ph.tied, true);
-      else banish(s, now, ph.banished);
-      return null;
-    case 'banishReveal':
-      if (!ph.revealed) return 'Waiting for the banished player to reveal their role.';
-      afterBanishment(s, now, rng);
-      return null;
-    case 'finalVoteResult':
-      if (ph.unanimous) finalReveal(s, rng, now);
-      else setPhase(s, now, { type: 'discussion', day: ph.day });
-      return null;
-    case 'finalReveal':
-      if (!ph.done) return 'Not everyone has revealed yet.';
-      finish(s, now);
-      return null;
-  }
-  return 'Nothing to continue.';
 }
 
 export function traitorChat(s: GameState, playerId: string, text: string, now: number): string | null {
   const p = s.players[playerId];
   if (!p || p.role !== 'traitor' || !p.alive) return 'Not allowed.';
-  if (s.phase.type !== 'night') return 'Traitors can only talk at night.';
+  if (s.phase.type === 'lobby' || s.phase.type === 'over') return 'The game isn’t running.';
   const t = text.trim().slice(0, 200);
   if (!t) return null;
   s.traitorChat.push({ from: playerId, text: t, at: now });
+  return null;
+}
+
+const MAX_WHISPERS = 500;
+
+/** A private message to another player, or a note to yourself (to === from). */
+export function whisper(s: GameState, from: string, to: string, text: string, now: number): string | null {
+  const p = s.players[from];
+  const target = s.players[to];
+  if (!p || !target) return 'Not allowed.';
+  if (!p.alive) return 'You are out of the game. Keep quiet 🤫';
+  if (s.phase.type === 'lobby' || s.phase.type === 'over') return 'The game isn’t running.';
+  if (to !== from && !target.alive) return `${target.name} is out of the game.`;
+  const t = text.trim().slice(0, 200);
+  if (!t) return null;
+  s.whispers.push({ from, to, text: t, at: now });
+  if (s.whispers.length > MAX_WHISPERS) s.whispers.splice(0, s.whispers.length - MAX_WHISPERS);
   return null;
 }
 
@@ -457,7 +585,8 @@ export function tick(s: GameState, rng: Rng, now: number): boolean {
     let stepped = false;
     if (s.phase.type === 'mission') stepped = progressMission(s, rng, now);
     if (s.phase.type === 'night') stepped = progressNight(s, now);
-    if (s.phase.id === before && isComplete(s)) {
+    if (s.phase.id === before && checkMoveOn(s, rng, now)) stepped = true;
+    if (s.phase.id === before && isComplete(s, now)) {
       advance(s, rng, now);
       stepped = true;
     }
@@ -467,11 +596,12 @@ export function tick(s: GameState, rng: Rng, now: number): boolean {
   return changed;
 }
 
-function isComplete(s: GameState): boolean {
+function isComplete(s: GameState, now: number): boolean {
   switch (s.phase.type) {
+    case 'discussion':
+      return allActiveSubmitted(s) || (s.phase.deadline != null && now >= s.phase.deadline);
     case 'roleReveal':
     case 'missionBriefing':
-    case 'discussion':
     case 'breakfast':
     case 'vote':
     case 'finalVote':
@@ -974,6 +1104,8 @@ export function viewFor(s: GameState, playerId: string | null): View {
       };
     }),
     submitted: Object.keys(s.inputs),
+    moveOn: { ids: s.moveOn.step === stepKey(s.phase) ? s.moveOn.ids : [], needed: moveOnNeeded(s) },
+    host: s.host,
     log: s.log,
     me: me
       ? { id: me.id, name: me.name, role: me.role, alive: me.alive, shield: me.shield, input: s.inputs[me.id] ?? null }
@@ -1023,6 +1155,13 @@ export function viewFor(s: GameState, playerId: string | null): View {
   if (me && view.me && ph.type === 'night' && s.offer?.target === me.id) {
     view.me.offer = { ultimatum: s.offer.ultimatum, fromCastle: s.offer.fromCastle, response: s.offer.response };
   }
+  if (me) view.whispers = s.whispers.filter((w) => w.from === me.id || w.to === me.id);
+  if (playerId && s.host?.id === playerId) {
+    view.hostView = {
+      roles: Object.fromEntries(s.order.map((id) => [id, s.players[id].role])),
+      objective: s.objective?.text ?? null,
+    };
+  }
   if (over) {
     view.suspicions = s.suspicions;
     view.history = s.history;
@@ -1070,6 +1209,10 @@ export const PRESENCE_GRACE_MS = 2 * 60 * 1000;
  * Bots are always present.
  */
 export function applyPresence(s: GameState, presence: Record<string, boolean | number>, now: number) {
+  if (s.host) {
+    const v = presence[s.host.id];
+    s.host.connected = v === true || (typeof v === 'number' && now - v < PRESENCE_GRACE_MS);
+  }
   for (const id of s.order) {
     const p = s.players[id];
     if (p.bot) continue;
@@ -1102,7 +1245,6 @@ function nextBotMove(s: GameState, rng: Rng, now: number): { bot: string; input:
   const ph = s.phase;
   const bots = alive(s).filter((p) => p.bot);
   const humansHere = s.order.some((id) => !s.players[id].bot && s.players[id].connected);
-  const anyBot = s.order.map((id) => s.players[id]).find((p) => p.bot);
 
   // Turn-based reveals where it's a bot's turn.
   const speaker =
@@ -1118,16 +1260,15 @@ function nextBotMove(s: GameState, rng: Rng, now: number): { bot: string; input:
     return { bot: speaker, input: { kind: revealed ? 'next' : 'reveal' } };
   }
 
-  // With no humans around (simulations), bots also press Continue.
-  if (!humansHere && anyBot && botReady(s, anyBot.id, now)) {
-    const canContinue =
-      ph.type === 'missionResult' ||
-      ph.type === 'finalVoteResult' ||
-      (ph.type === 'voteReveal' && ph.done) ||
-      (ph.type === 'banishReveal' && ph.revealed) ||
-      (ph.type === 'finalReveal' && ph.done);
-    if (canContinue) return { bot: anyBot.id, input: { kind: 'continue' } };
-    if (ph.type === 'mission' && ph.mission.type === 'quiz' && ph.mission.revealed) return { bot: anyBot.id, input: { kind: 'next' } };
+  // Moving on: bots follow once a person has pressed (or if there are no people).
+  if (!hosting(s) && !moveOnBlocked(s)) {
+    const humanPressed = moveOnCount(s) > 0 && s.moveOn.ids.some((id) => !s.players[id]?.bot);
+    const livingHumansHere = alive(s).some((p) => !p.bot && p.connected);
+    if (!livingHumansHere || humanPressed) {
+      const key = stepKey(ph);
+      const bot = bots.find((b) => !(s.moveOn.step === key && s.moveOn.ids.includes(b.id)) && botReady(s, b.id, now, 0.5));
+      if (bot) return { bot: bot.id, input: { kind: isQuiz(ph) ? 'next' : 'continue' } };
+    }
   }
 
   for (const bot of bots) {

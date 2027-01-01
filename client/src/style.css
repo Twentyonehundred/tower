@@ -264,3 +264,19 @@ details[open] summary::after { content: ' ▴'; }
 
 /* Netlify's free-plan badge sits over the bottom of the screen, where our buttons and toasts go. */
 #nl-badge-frame { display: none !important; }
+
+/* ---------- timers ---------- */
+.big-timer { font-family: var(--serif); font-size: 2.6rem; font-variant-numeric: tabular-nums; margin: 6px 0 0; }
+.big-timer.bad { color: var(--traitor); }
+
+/* ---------- host ---------- */
+.host-chip { font-family: var(--serif); color: var(--gold); border: 1px solid var(--gold); border-radius: 10px; padding: 8px 12px; font-size: 0.85rem; }
+.host-panel { border-color: var(--gold); box-shadow: 0 0 0 1px #d2ac5e33, 0 8px 30px #d2ac5e18; }
+.host-card .eyebrow { display: inline; margin-right: 6px; }
+
+/* ---------- messages ---------- */
+.messages summary { display: flex; align-items: center; gap: 8px; }
+.badge { background: var(--traitor); color: #fff; border-radius: 999px; font-size: 0.75rem; padding: 1px 8px; font-family: system-ui, sans-serif; }
+.to-row { margin: 10px 0; }
+.to-row .chip { width: auto; min-height: 0; cursor: pointer; }
+.chip .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--traitor); margin-left: 4px; vertical-align: middle; }

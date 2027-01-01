@@ -1,7 +1,8 @@
-import { useState } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
+import type { Input } from '../../shared/types.ts';
 import { MissionBriefing, MissionPlay, MissionResult } from './missions.tsx';
 import { MISSION_NAMES } from '../../shared/names.ts';
-import { Card, HoldToView, PlayerPicker, Progress, ReadyButton, RoleWord, Spotlight, alivePlayers, isMe, type Ctx } from './ui.tsx';
+import { Card, HoldToView, PlayerPicker, Progress, ReadyButton, RoleWord, Spotlight, alivePlayers, formatTime, isMe, MoveOn, type Ctx } from './ui.tsx';
 
 export const PHASE_TITLES: Record<string, string> = {
   roleReveal: 'Your role',
@@ -21,6 +22,16 @@ export const PHASE_TITLES: Record<string, string> = {
 };
 
 export function PhaseScreen({ ctx }: { ctx: Ctx }) {
+  return (
+    <>
+      {ctx.view.hostView && <HostPanel ctx={ctx} />}
+      <PhaseBody ctx={ctx} />
+      <Messages ctx={ctx} />
+    </>
+  );
+}
+
+function PhaseBody({ ctx }: { ctx: Ctx }) {
   switch (ctx.view.phase.type) {
     case 'roleReveal':
       return <RoleReveal ctx={ctx} />;
@@ -53,6 +64,173 @@ export function PhaseScreen({ ctx }: { ctx: Ctx }) {
     default:
       return null;
   }
+}
+
+// ---------- host (Claudia) ----------
+
+/** What the host can press right now, if anything. */
+function hostAction(view: Ctx['view'], name: Ctx['name']): { label: string; input: Input } | null {
+  const ph = view.phase;
+  switch (ph.type) {
+    case 'roleReveal':
+      return { label: 'Everyone’s seen their role: start', input: { kind: 'advance' } };
+    case 'missionBriefing':
+      return { label: 'Start the mission', input: { kind: 'advance' } };
+    case 'discussion':
+      return { label: 'Open the vote', input: { kind: 'advance' } };
+    case 'breakfast':
+      return { label: 'On to today’s mission', input: { kind: 'advance' } };
+    case 'missionResult':
+      return { label: 'Go to the Round Table', input: { kind: 'continue' } };
+    case 'voteReveal':
+      if (ph.done) return { label: ph.banished ? 'Banish them' : 'Vote again', input: { kind: 'continue' } };
+      return ph.revealed
+        ? { label: `Next person`, input: { kind: 'next' } }
+        : { label: `Reveal ${name(ph.votes[ph.cursor].voter)}’s vote`, input: { kind: 'reveal' } };
+    case 'banishReveal':
+      return ph.revealed ? { label: 'Continue', input: { kind: 'continue' } } : { label: `Reveal ${name(ph.playerId)}’s role`, input: { kind: 'reveal' } };
+    case 'finalVoteResult':
+      return { label: ph.unanimous ? 'The final reveal' : 'Back to the Round Table', input: { kind: 'continue' } };
+    case 'finalReveal':
+      if (ph.done) return { label: 'Who won?', input: { kind: 'continue' } };
+      return ph.revealed
+        ? { label: 'Next person', input: { kind: 'next' } }
+        : { label: `Reveal ${name(ph.order[ph.cursor].player)}`, input: { kind: 'reveal' } };
+    case 'mission':
+      if (ph.mission.type === 'quiz' && ph.mission.revealed)
+        return { label: ph.mission.index + 1 >= ph.mission.total ? 'See the result' : 'Next question', input: { kind: 'next' } };
+      return null;
+  }
+  return null;
+}
+
+function HostPanel({ ctx }: { ctx: Ctx }) {
+  const { view, name } = ctx;
+  const hv = view.hostView!;
+  const action = hostAction(view, name);
+  const waiting = ['roleReveal', 'missionBriefing', 'discussion', 'breakfast', 'vote', 'night', 'finalVote'].includes(view.phase.type);
+  const traitors = view.players.filter((p) => hv.roles[p.id] === 'traitor');
+  return (
+    <Card className="host-panel">
+      <div className="row">
+        <div className="eyebrow">You’re the host</div>
+        {waiting && (
+          <span className="muted small">
+            {view.submitted.length} of {view.players.filter((p) => p.alive && p.connected).length} done
+          </span>
+        )}
+      </div>
+      {action ? (
+        <button className="primary" onClick={() => ctx.act(action.input)}>
+          {action.label}
+        </button>
+      ) : (
+        <p className="muted small">Waiting for the players…</p>
+      )}
+      {waiting && action && <p className="muted small">Players can still press ready themselves; this moves on without waiting.</p>}
+      <HoldToView label="Hold to see the Traitors">
+        <div>
+          <span className="traitor">Traitors:</span> {traitors.map((p) => `${p.name}${p.alive ? '' : ' (out)'}`).join(', ') || 'none'}
+        </div>
+        {hv.objective && view.phase.type.startsWith('mission') && <div className="small">Their objective: {hv.objective}</div>}
+      </HoldToView>
+    </Card>
+  );
+}
+
+// ---------- private messages ----------
+
+const MESSAGE_PHASES = ['missionResult', 'discussion', 'vote', 'voteReveal', 'banishReveal', 'finalVote', 'finalVoteResult'];
+
+/**
+ * Everyone gets the same Messages box at the Round Table: private messages to any
+ * player, notes to yourself, and (for Traitors) the Traitors' chat. So typing
+ * never gives anyone away.
+ */
+function Messages({ ctx }: { ctx: Ctx }) {
+  const { view, name, send } = ctx;
+  const me = view.me;
+  const [to, setTo] = useState<string>('notes');
+  const [text, setText] = useState('');
+  const [open, setOpen] = useState(false);
+  const [seen, setSeen] = useState<Record<string, number>>({});
+  // Mark the open conversation as read.
+  const newest = Math.max(0, ...(view.whispers ?? []).map((w) => w.at), ...(view.traitor?.chat ?? []).map((m) => m.at));
+  useEffect(() => {
+    if (open) setSeen((s) => ({ ...s, [to]: newest }));
+  }, [open, to, newest]);
+  if (!me?.alive || !MESSAGE_PHASES.includes(view.phase.type)) return null;
+
+  const traitorChat = view.traitor?.chat ?? [];
+  const whispers = view.whispers ?? [];
+  const threadKey = (w: { from: string; to: string }) => (w.from === w.to ? 'notes' : w.from === me.id ? w.to : w.from);
+  const lines =
+    to === 'traitors'
+      ? traitorChat.filter((m) => m.from).map((m) => ({ from: m.from, text: m.text, at: m.at }))
+      : whispers.filter((w) => threadKey(w) === to);
+  const unreadIn = (key: string) => {
+    const since = seen[key] ?? 0;
+    if (key === 'traitors') return traitorChat.filter((m) => m.from && m.from !== me.id && m.at > since).length;
+    return whispers.filter((w) => w.from !== me.id && threadKey(w) === key && w.at > since).length;
+  };
+  const others = view.players.filter((p) => p.alive && p.id !== me.id);
+  const keys = [...(view.traitor ? ['traitors'] : []), ...others.map((p) => p.id)];
+  const totalUnread = keys.reduce((n, k) => n + unreadIn(k), 0);
+
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    const t = text.trim();
+    if (!t) return;
+    if (to === 'traitors') send({ action: 'chat', code: view.code, text: t });
+    else send({ action: 'whisper', code: view.code, to: to === 'notes' ? me.id : to, text: t });
+    setText('');
+  };
+
+  return (
+    <details className="card messages" open={open} onToggle={(e) => setOpen((e.target as HTMLDetailsElement).open)}>
+      <summary>
+        Messages {totalUnread > 0 && <span className="badge">{totalUnread}</span>}
+      </summary>
+      <div className="chips to-row">
+        <button type="button" className={`chip ${to === 'notes' ? 'done' : ''}`} onClick={() => setTo('notes')}>
+          My notes
+        </button>
+        {view.traitor && (
+          <button type="button" className={`chip ${to === 'traitors' ? 'done' : ''}`} onClick={() => setTo('traitors')}>
+            Traitors {unreadIn('traitors') > 0 && <span className="dot" />}
+          </button>
+        )}
+        {others.map((p) => (
+          <button type="button" key={p.id} className={`chip ${to === p.id ? 'done' : ''}`} onClick={() => setTo(p.id)}>
+            {p.name} {unreadIn(p.id) > 0 && <span className="dot" />}
+          </button>
+        ))}
+      </div>
+      <div className="chat">
+        {lines.length === 0 && (
+          <div className="muted small">
+            {to === 'notes'
+              ? 'Only you can see your notes. Jot down who you suspect.'
+              : to === 'traitors'
+                ? 'Only the Traitors see this.'
+                : `Only you and ${name(to)} see these messages.`}
+          </div>
+        )}
+        {lines.slice(-12).map((m, i) => (
+          <div key={i}>
+            {to !== 'notes' && <strong>{isMe(ctx, m.from) ? 'You' : name(m.from)}: </strong>}
+            {m.text}
+          </div>
+        ))}
+      </div>
+      <form className="row" onSubmit={submit}>
+        <input value={text} onChange={(e) => setText(e.target.value)} placeholder={to === 'notes' ? 'Note' : 'Message'} maxLength={200} />
+        <button type="submit" className="small-btn">
+          Send
+        </button>
+      </form>
+    </details>
+  );
 }
 
 // ---------- role ----------
@@ -98,8 +276,14 @@ function Discussion({ ctx }: { ctx: Ctx }) {
         {ctx.view.endgame ? (
           <p>Not everyone wanted to end the game, so there’s another banishment. Who do you still not trust?</p>
         ) : (
-          <p>Talk it through: the mission, the votes, anything suspicious. Take as long as you need.</p>
+          <p>Talk it through: the mission, the votes, anything suspicious.</p>
         )}
+        {ctx.view.phase.deadline != null && (
+          <div className={`big-timer ${ctx.view.phase.deadline - ctx.now < 20_000 ? 'bad' : ''}`}>
+            {formatTime(ctx.view.phase.deadline - ctx.now)}
+          </div>
+        )}
+        {ctx.view.phase.deadline != null && <p className="muted small">Voting opens when everyone’s ready, or when the time runs out.</p>}
       </Card>
       <Card>
         <ReadyButton ctx={ctx} label="I’m ready to vote" />
@@ -220,9 +404,7 @@ function VoteReveal({ ctx }: { ctx: Ctx }) {
                 : `${isMe(ctx, ph.banished) ? 'You have' : `${name(ph.banished)} has`} been banished.`
               : `It’s a tie between ${ph.tied.map(name).join(' and ')}. Time to vote again.`}
           </p>
-          <button className="primary" onClick={() => ctx.act({ kind: 'continue' })}>
-            {ph.banished ? 'Continue' : 'Vote again'}
-          </button>
+          <MoveOn ctx={ctx} label={ph.banished ? 'Continue' : 'Vote again'} />
         </Card>
       )}
     </>
@@ -253,9 +435,7 @@ function BanishReveal({ ctx }: { ctx: Ctx }) {
           <div className="fade-in">
             {ph.hidden ? <p className="result">Their role stays secret.</p> : <RoleWord role={ph.role} big />}
           </div>
-          <button className="primary" onClick={() => ctx.act({ kind: 'continue' })}>
-            Continue
-          </button>
+          <MoveOn ctx={ctx} label="Continue" />
         </>
       )}
     </Card>
@@ -520,9 +700,7 @@ function FinalVoteResult({ ctx }: { ctx: Ctx }) {
         ))}
       </ul>
       <p className="result center-text">{ph.unanimous ? 'Unanimous. The game ends!' : 'Not unanimous. Back to the Round Table.'}</p>
-      <button className="primary" onClick={() => ctx.act({ kind: 'continue' })}>
-        {ph.unanimous ? 'The final reveal' : 'Back to the Round Table'}
-      </button>
+      <MoveOn ctx={ctx} label={ph.unanimous ? 'The final reveal' : 'Back to the Round Table'} />
     </Card>
   );
 }
@@ -562,11 +740,7 @@ function FinalReveal({ ctx }: { ctx: Ctx }) {
             </li>
           ))}
         </ul>
-        {ph.done && (
-          <button className="primary" onClick={() => ctx.act({ kind: 'continue' })}>
-            Who won?
-          </button>
-        )}
+        {ph.done && <MoveOn ctx={ctx} label="Who won?" />}
       </Card>
     </>
   );
@@ -621,7 +795,7 @@ function Over({ ctx }: { ctx: Ctx }) {
         {mostSuspected.length > 0 && (
           <p className="muted small">Most suspected at night: {mostSuspected.map(([id, n]) => `${name(id)} (${n})`).join(', ')}</p>
         )}
-        {view.me && (
+        {(view.me || view.hostView) && (
           <button className="primary" onClick={() => send({ action: 'reset', code: view.code })}>
             Play again with the same players
           </button>

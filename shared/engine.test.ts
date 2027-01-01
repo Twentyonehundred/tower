@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { act, addPlayer, createGame, runBots, startGame, tick, viewFor } from './engine.ts';
+import { act, addPlayer, createGame, runBots, setHost, startGame, tick, traitorChat, viewFor, whisper } from './engine.ts';
 import type { GameState, MissionType, Phase } from './types.ts';
+import { stepKey } from './names.ts';
 
 function seeded(seed: number) {
   return () => {
@@ -37,6 +38,15 @@ function humanGame(n: number, seed = 1) {
 }
 
 const phase = (s: GameState) => s.phase as Phase;
+
+/** Everyone still in presses the shared "move on" button until it moves on. */
+function moveOn(s: GameState, rng: () => number, kind: 'continue' | 'next' = 'continue') {
+  const key = stepKey(s.phase);
+  for (const id of s.order) {
+    if (stepKey(s.phase) !== key) break;
+    if (s.players[id].alive) act(s, id, { kind }, rng, 0);
+  }
+}
 
 describe('full games with bots', () => {
   for (const n of [6, 7, 8, 9, 12, 15]) {
@@ -125,7 +135,12 @@ describe('Round Table: going round the table', () => {
     expect(done.done).toBe(true);
     expect(viewFor(s, 'p3').phase).toMatchObject({ banished: 'p0' });
 
+    // Moving on needs more than half of the players.
     act(s, 'p3', { kind: 'continue' }, rng, 0);
+    act(s, 'p3', { kind: 'continue' }, rng, 0);
+    expect(phase(s).type).toBe('voteReveal');
+    expect(viewFor(s, 'p1').moveOn).toEqual({ ids: ['p3'], needed: 4 });
+    moveOn(s, rng);
     expect(phase(s)).toMatchObject({ type: 'banishReveal', playerId: 'p0', revealed: false });
     expect(viewFor(s, 'p3').phase).toMatchObject({ role: null });
     expect(act(s, 'p3', { kind: 'reveal' }, rng, 0)).toMatch(/Only the banished/);
@@ -161,7 +176,7 @@ describe('Round Table: going round the table', () => {
     if (ph.type !== 'voteReveal') throw new Error();
     expect(ph.banished).toBeNull();
     expect(ph.tied).toEqual(['p0', 'p1']);
-    act(s, 'p2', { kind: 'continue' }, rng, 0);
+    moveOn(s, rng);
     expect(phase(s)).toMatchObject({ type: 'vote', candidates: ['p0', 'p1'], runoff: true });
   });
 
@@ -343,7 +358,7 @@ describe('missions', () => {
       const r = phase(s);
       if (r.type !== 'mission' || r.mission.type !== 'quiz') throw new Error();
       expect(r.mission.revealed?.groupCorrect).toBe(q < 3);
-      act(s, faithful, { kind: 'next' }, rng, 0);
+      moveOn(s, rng, 'next');
     }
     expect(phase(s)).toMatchObject({ type: 'missionResult', success: true, shieldGiven: true });
   });
@@ -363,9 +378,9 @@ describe('recruitment', () => {
       act(s, v.voter, { kind: 'reveal' }, rng, 0);
       act(s, v.voter, { kind: 'next' }, rng, 0);
     }
-    act(s, s.order[0], { kind: 'continue' }, rng, 0);
+    moveOn(s, rng);
     act(s, victim, { kind: 'reveal' }, rng, 0);
-    act(s, s.order[0], { kind: 'continue' }, rng, 0);
+    moveOn(s, rng);
     ph = phase(s);
     expect(ph.type).toBe('night');
     return { s, rng, victim };
@@ -420,9 +435,9 @@ describe('recruitment', () => {
       act(s, v.voter, { kind: 'reveal' }, rng, 0);
       act(s, v.voter, { kind: 'next' }, rng, 0);
     }
-    act(s, s.order[0], { kind: 'continue' }, rng, 0);
+    moveOn(s, rng);
     act(s, only, { kind: 'reveal' }, rng, 0);
-    act(s, s.order[0], { kind: 'continue' }, rng, 0);
+    moveOn(s, rng);
     ph = phase(s);
     expect(ph.type).toBe('night'); // the game goes on
     expect(s.offer).toMatchObject({ ultimatum: true, fromCastle: true });
@@ -484,5 +499,102 @@ describe('history', () => {
     // Not visible mid-game.
     const { s: early } = humanGame(6, 1);
     expect(viewFor(early, 'p0').history).toBeUndefined();
+  });
+});
+
+describe('moving on, messages, host mode', () => {
+  function toVoteReveal(s: GameState, rng: () => number) {
+    s.phase = { ...s.phase, type: 'discussion', deadline: null } as Phase;
+    for (const id of s.order) act(s, id, { kind: 'ready' }, rng, 0);
+    for (const id of s.order) act(s, id, { kind: 'vote', target: id === 'p1' ? 'p2' : 'p1' }, rng, 0);
+    for (let i = 0; i < 20 && phase(s).type === 'voteReveal' && !(phase(s) as { done: boolean }).done; i++) {
+      const ph = phase(s);
+      if (ph.type !== 'voteReveal') break;
+      const speaker = ph.votes[ph.cursor].voter;
+      act(s, speaker, { kind: ph.revealed ? 'next' : 'reveal' }, rng, 0);
+    }
+  }
+
+  it('a majority is needed, and it counts only players who are here', () => {
+    const { s, rng } = humanGame(6);
+    toVoteReveal(s, rng);
+    expect(phase(s)).toMatchObject({ type: 'voteReveal', done: true });
+    for (const id of ['p0', 'p2', 'p3']) act(s, id, { kind: 'continue' }, rng, 0);
+    expect(phase(s).type).toBe('voteReveal'); // 3 of 6: not more than half
+    // Two people leave: now 3 of 4 is a majority.
+    s.players.p4.connected = false;
+    s.players.p5.connected = false;
+    tick(s, rng, 0);
+    expect(phase(s).type).toBe('banishReveal');
+  });
+
+  it('the Round Table discussion opens the vote when its timer runs out', () => {
+    const { s, rng } = humanGame(6);
+    s.phase = { type: 'missionResult', id: 50, day: 1, startedAt: 0, deadline: null, mission: 'vault', success: true, shieldGiven: false, summary: '', potGain: 0 };
+    moveOn(s, rng);
+    const ph = phase(s);
+    expect(ph.type).toBe('discussion');
+    act(s, 'p0', { kind: 'ready' }, rng, 0);
+    tick(s, rng, ph.deadline! - 1);
+    expect(phase(s).type).toBe('discussion');
+    tick(s, rng, ph.deadline!);
+    expect(phase(s).type).toBe('vote');
+  });
+
+  it('private messages are only seen by the two people (or yourself for notes)', () => {
+    const { s } = humanGame(6);
+    expect(whisper(s, 'p0', 'p1', 'I think it is p3', 0)).toBeNull();
+    expect(whisper(s, 'p2', 'p2', 'note: p4 was quiet', 0)).toBeNull();
+    expect(viewFor(s, 'p1').whispers).toHaveLength(1);
+    expect(viewFor(s, 'p0').whispers).toHaveLength(1);
+    expect(viewFor(s, 'p2').whispers).toEqual([expect.objectContaining({ text: 'note: p4 was quiet' })]);
+    expect(viewFor(s, 'p3').whispers).toEqual([]);
+    expect(JSON.stringify(viewFor(s, null))).not.toContain('p3 was');
+    s.players.p1.alive = false;
+    expect(whisper(s, 'p1', 'p0', 'psst', 0)).toMatch(/out of the game/);
+    expect(whisper(s, 'p0', 'p1', 'psst', 0)).toMatch(/out of the game/);
+  });
+
+  it('Traitors can message each other during the day', () => {
+    const { s } = humanGame(6);
+    const traitor = s.order.find((id) => s.players[id].role === 'traitor')!;
+    const faithful = s.order.find((id) => s.players[id].role === 'faithful')!;
+    expect(traitorChat(s, traitor, 'vote p4', 0)).toBeNull();
+    expect(traitorChat(s, faithful, 'hi', 0)).toBe('Not allowed.');
+  });
+
+  it('host mode: the host is not a player, sees roles, and moves things on alone', () => {
+    const rng = seeded(4);
+    const s = createGame('TEST', 0, { quick: true });
+    for (let i = 0; i < 7; i++) addPlayer(s, { id: `p${i}`, name: `P${i}`, token: '' }, 0);
+    expect(setHost(s, 'p6', true, 0)).toBeNull();
+    expect(setHost(s, 'p5', true, 0)).toMatch(/already the host/);
+    expect(s.order).toHaveLength(6);
+    startGame(s, rng, 0);
+    expect(s.players.p6).toBeUndefined();
+    const hv = viewFor(s, 'p6');
+    expect(hv.me).toBeNull();
+    expect(Object.keys(hv.hostView!.roles)).toHaveLength(6);
+    expect(viewFor(s, 'p0').hostView).toBeUndefined();
+
+    // The host skips the role reveal without waiting.
+    expect(act(s, 'p6', { kind: 'advance' }, rng, 0)).toBeNull();
+    expect(phase(s).type).toBe('missionBriefing');
+    expect(act(s, 'p6', { kind: 'vote', target: 'p0' }, rng, 0)).toMatch(/doesn’t play/);
+    expect(act(s, 'p0', { kind: 'advance' }, rng, 0)).toMatch(/Only the host/);
+
+    // With a host there's no discussion timer, and players can't move on themselves.
+    toVoteReveal(s, rng);
+    expect(phase(s)).toMatchObject({ type: 'voteReveal', done: true });
+    expect(act(s, 'p0', { kind: 'continue' }, rng, 0)).toMatch(/the host/);
+    expect(act(s, 'p6', { kind: 'continue' }, rng, 0)).toBeNull();
+    expect(phase(s).type).toBe('banishReveal');
+    // The host can reveal for the banished player.
+    expect(act(s, 'p6', { kind: 'reveal' }, rng, 0)).toBeNull();
+
+    // If the host's phone goes away, players take over with a majority.
+    s.host!.connected = false;
+    moveOn(s, rng);
+    expect(phase(s).type).not.toBe('banishReveal');
   });
 });
