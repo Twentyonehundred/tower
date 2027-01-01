@@ -170,8 +170,8 @@ About half of missions come with one. Faithfuls are always told there *may* be o
   sure exactly one envelope is sabotaged.
 - **Vault:** make sure the first attempt is wrong, *or* let the Vault open only on
   the final attempt.
-- **Balloon:** make it burst on a Faithful's turn, *or* let them cash in but no
-  more than 2 pumps past the line.
+- **Balloon:** always "Make the balloon burst", and everyone is told so in the
+  rules. (Other missions have a secret objective about half the time.)
 - **Quiz:** make the group get question 3 wrong, *or* make the group score exactly 3.
 
 Traitors see their objective in the secret briefing, and whether they completed it

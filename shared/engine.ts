@@ -699,8 +699,8 @@ const OBJECTIVES: Record<MissionType, Objective[]> = {
     { id: 'lastAttemptOpens', text: 'Let the Vault open, but only on the final attempt.' },
   ],
   balloon: [
-    { id: 'burstOnFaithful', text: 'Make the balloon burst on a Faithful player’s turn, not a Traitor’s.' },
-    { id: 'cashJustOver', text: 'Let them cash in, but no more than 2 pumps past the target. Keep the prize small.' },
+    // Always this one, and everyone is told: the Traitors want it to pop.
+    { id: 'burst', text: 'Make the balloon burst.' },
   ],
   quiz: [
     { id: 'q3Wrong', text: 'Make the group get question 3 wrong.' },
@@ -719,7 +719,7 @@ function briefMission(s: GameState, rng: Rng, now: number, day: number) {
   }
   const mission = s.missionDeck.shift()!;
   s.lastMission = mission;
-  s.objective = rng() < 0.5 ? pick(OBJECTIVES[mission], rng) : null;
+  s.objective = mission === 'balloon' ? OBJECTIVES.balloon[0] : rng() < 0.5 ? pick(OBJECTIVES[mission], rng) : null;
   s.objectiveAchieved = null;
   s.missionSecret = null;
   setPhase(s, now, { type: 'missionBriefing', day, mission });
@@ -921,11 +921,8 @@ function finishMission(
     case 'lastAttemptOpens':
       achieved = m.type === 'vault' && success && m.attempts.length === m.maxAttempts;
       break;
-    case 'burstOnFaithful':
-      achieved = secret?.type === 'balloon' && !!secret.burstBy && s.players[secret.burstBy].role === 'faithful';
-      break;
-    case 'cashJustOver':
-      achieved = m.type === 'balloon' && success && m.pumps <= m.target + 2;
+    case 'burst':
+      achieved = secret?.type === 'balloon' && !!secret.burstBy;
       break;
     case 'q3Wrong':
       achieved = secret?.type === 'quiz' && secret.results[2] === false;

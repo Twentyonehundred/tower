@@ -18,6 +18,7 @@ const RULES: Record<MissionType, string[]> = {
     'The balloon goes round the table. On your turn, pump it 1, 2 or 3 times. Every pump adds £100.',
     'Everyone privately gets a rough idea of when it bursts. Traitors know exactly.',
     'Anyone can vote to cash in at any time. Once more than half agree, the money goes in the pot. Pass 10 pumps to succeed. If it bursts, you get nothing.',
+    'The Traitors want it to burst.',
   ],
   quiz: [
     '5 questions. Everyone answers privately, and the most popular answer counts for the group.',
@@ -42,7 +43,9 @@ export function MissionBriefing({ ctx }: { ctx: Ctx }) {
         </ul>
         <p className="reward">Every mission adds money to the pot. The winners take it all at the end.</p>
         <p className="reward">Succeed and a Shield will be secretly given to one player. It protects them from murder tonight.</p>
-        <p className="muted small">The Traitors may have a secret objective. If they complete it, no Shield is given.</p>
+        {ph.mission !== 'balloon' && (
+          <p className="muted small">The Traitors may have a secret objective. If they complete it, no Shield is given.</p>
+        )}
       </Card>
       {ctx.view.me && (
         <Card>
