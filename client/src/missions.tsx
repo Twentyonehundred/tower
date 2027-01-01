@@ -300,9 +300,6 @@ function Balloon({ ctx, m }: { ctx: Ctx; m: Extract<MissionPublic, { type: 'ball
           <div className="balloon-string" />
         </div>
         <div className="balloon-value">£{value.toLocaleString()}</div>
-        <div className="balloon-bar">
-          <div style={{ width: `${Math.min(100, (m.pumps / m.target) * 100)}%` }} />
-        </div>
         <p className="muted small">
           {pastTarget ? `Past the ${m.target}-pump line. Cash in now and it’s a success.` : `${m.target - m.pumps} more pump${m.target - m.pumps === 1 ? '' : 's'} to reach the line.`}
         </p>
