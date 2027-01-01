@@ -82,10 +82,8 @@ See section 5.
 
 If the person whose turn it is is a bot or away, anyone can press for them.
 
-**Messages:** from the mission result until the end of the Round Table, every
-living player has the same Messages box: private messages to any other player,
-"My notes" (only you see them), and for Traitors a Traitors' chat (which also works
-at night). So typing at the table doesn't give a Traitor away.
+**Messages:** all game long, every living player has the same Messages box: private messages to any other player,
+"My notes" (only you see them), and for Traitors a Traitors' chat. So typing at the table doesn't give a Traitor away.
 
 ### Night
 Everyone does something on their phone, so nobody stands out by tapping.
@@ -140,6 +138,8 @@ Every mission pays money into a game-long **pot**, shown in the header at all ti
 - **The Balloon:** whatever is cashed in (£100 per pump), even if short of the line.
 - **Group Quiz:** £400 per correct group answer.
 
+A **failed** mission still pays at least **£500**, so the pot is rarely empty.
+
 At the end the surviving Faithful split it, or the surviving Traitor(s) take it.
 It's for bragging rights, but it gives everyone a reason to push their luck.
 
@@ -153,20 +153,21 @@ The game works through every enabled mission in random order before any repeats,
 and never runs the same mission twice in a row.
 
 ### 5.1 Sealed Envelopes
-- A random **Leader** picks a team: 2 players if 6 or fewer are alive, 3 if up to
-  9, otherwise 4. The group can lobby the Leader.
+- A random **Leader** picks a team of about half the players still in (at least 3,
+  never everyone), so a Traitor has room to hide. The group can lobby the Leader.
 - Each team member seals **Succeed** or **Sabotage** in secret. Faithfuls see the
   same two buttons, but theirs can only seal Succeed.
 - The app announces only the number of sabotages. Any sabotage means the mission
   fails.
 
 ### 5.2 The Vault
-- The code is 4 digits, or 5 with 10 or more players. Every player holds at least
-  one digit, and digits are shared when there are more players than positions.
+- The code has one box for every two players (3 to 5 boxes). **Every box is held by
+  two players** (three for some boxes when there are spare players), so a lie shows
+  up as two people saying different numbers for the same box. The group has to
+  decide who to believe, rather than the wrong box pointing straight at the liar.
 - **Traitors** see their true digit plus a suggested fake one to give out instead.
 - The group puts the code together out loud. A random **Keyholder** types it in.
-  There are 3 attempts, and each attempt shows which digits were right, so liars
-  can be spotted.
+  There are 3 attempts, and each attempt shows which digits were right.
 
 ### 5.3 The Balloon
 - The balloon goes round the table in a random order. On your turn you pump it 1,

@@ -7,7 +7,7 @@ const ICONS: Record<MissionType, string> = { envelopes: '✉️', vault: '🔐',
 
 const RULES: Record<MissionType, string[]> = {
   envelopes: ['👑 The Leader picks a team', '🤫 Team picks ✅ or ❌ in secret', '❌ One sabotage = fail', '🗡️ Only Traitors can sabotage'],
-  vault: ['🔢 You each get a secret digit', '🗣️ Say yours out loud', '🔑 The Keyholder gets 3 tries', '🗡️ Traitors might lie!'],
+  vault: ['🔢 Two people share each digit', '🗣️ Say yours out loud', '🤔 Different answers? Someone lied!', '🔑 The Keyholder gets 3 tries'],
   balloon: ['🎈 Take turns to pump', '💰 Cash in before it pops!', '✅ 10+ pumps to win', '🗡️ Traitors want it to pop'],
   quiz: ['❓ 5 questions', '👥 The most popular answer counts', '✅ Get 3 right to win', '🗡️ Traitors know the answers!'],
 };
@@ -157,6 +157,7 @@ function Vault({ ctx, m }: { ctx: Ctx; m: Extract<MissionPublic, { type: 'vault'
               {me.vaultDigits.map((d) => (
                 <div key={d.position} className="vault-digit-row">
                   <span className="big-line">Box {d.position + 1} =</span> <span className="vault-digit">{d.digit}</span>
+                  <div className="muted">👥 Someone else has it too</div>
                   {d.fake != null && (
                     <div className="traitor">
                       🗡️ Lie? Say <strong>{d.fake}</strong>

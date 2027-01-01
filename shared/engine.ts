@@ -38,6 +38,8 @@ export const PRIZES = {
   vault: [2000, 1500, 1000],
   quizPerCorrect: 400,
   balloonPerPump: 100,
+  /** a failed mission still pays at least this, so the pot isn't easily zero */
+  consolation: 500,
 };
 const BALLOON_TARGET = 10;
 const BALLOON_MAX_PER_TURN = 3;
@@ -867,16 +869,21 @@ function startMission(s: GameState, rng: Rng, now: number, type: MissionType) {
   let mission: MissionPublic;
   switch (type) {
     case 'envelopes': {
-      const teamSize = Math.min(n - 1, n <= 6 ? 2 : n <= 9 ? 3 : 4);
+      // About half the table, at least 3, never everyone: room for a Traitor to hide.
+      const teamSize = Math.min(n - 1, Math.max(3, Math.ceil(n / 2)));
       mission = { type, step: 'team', leader: pick(living, rng), teamSize, team: [] };
       s.missionSecret = { type };
       break;
     }
     case 'vault': {
-      const length = n >= 10 ? 5 : 4;
+      // Every box is shared by (at least) two players, so a lie causes an argument
+      // ("I've got a 4!" "No, it's a 7!") rather than pointing straight at the liar.
+      const length = Math.max(3, Math.min(5, Math.floor(n / 2)));
       const code = Array.from({ length }, () => Math.floor(rng() * 10));
       const holders: string[][] = Array.from({ length }, () => []);
-      shuffle(living, rng).forEach((id, i) => holders[i % length].push(id));
+      const order = shuffle(living, rng);
+      for (let k = 0; k < 2 * length; k++) holders[Math.floor(k / 2)].push(order[k % order.length]); // pairs
+      for (let k = 2 * length; k < order.length; k++) holders[(k - 2 * length) % length].push(order[k]); // spares make threes
       mission = { type, length, keyholder: pick(living, rng), maxAttempts: VAULT_ATTEMPTS, attempts: [] };
       s.missionSecret = { type, code, holders };
       break;
@@ -1041,6 +1048,7 @@ function finishMission(
 ) {
   const ph = s.phase;
   if (ph.type !== 'mission') return;
+  if (!success) potGain = Math.max(potGain, PRIZES.consolation);
   const m = ph.mission;
   const secret = s.missionSecret;
   let achieved = false;

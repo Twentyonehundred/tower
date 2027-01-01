@@ -137,7 +137,8 @@ function HostPanel({ ctx }: { ctx: Ctx }) {
 
 // ---------- private messages ----------
 
-const MESSAGE_PHASES = ['missionResult', 'discussion', 'vote', 'voteReveal', 'banishReveal', 'finalVote', 'finalVoteResult'];
+/** The Messages box is there all game, so nobody's typing ever stands out. */
+const NO_MESSAGES = ['lobby', 'over'];
 
 /**
  * Everyone gets the same Messages box at the Round Table: private messages to any
@@ -156,14 +157,14 @@ function Messages({ ctx }: { ctx: Ctx }) {
   useEffect(() => {
     if (open) setSeen((s) => ({ ...s, [to]: newest }));
   }, [open, to, newest]);
-  if (!me?.alive || !MESSAGE_PHASES.includes(view.phase.type)) return null;
+  if (!me?.alive || NO_MESSAGES.includes(view.phase.type)) return null;
 
   const traitorChat = view.traitor?.chat ?? [];
   const whispers = view.whispers ?? [];
   const threadKey = (w: { from: string; to: string }) => (w.from === w.to ? 'notes' : w.from === me.id ? w.to : w.from);
   const lines =
     to === 'traitors'
-      ? traitorChat.filter((m) => m.from).map((m) => ({ from: m.from, text: m.text, at: m.at }))
+      ? traitorChat.map((m) => ({ from: m.from, text: m.text, at: m.at }))
       : whispers.filter((w) => threadKey(w) === to);
   const unreadIn = (key: string) => {
     const since = seen[key] ?? 0;
@@ -211,8 +212,8 @@ function Messages({ ctx }: { ctx: Ctx }) {
         )}
         {lines.slice(-12).map((m, i) => (
           <div key={i}>
-            {to !== 'notes' && <strong>{isMe(ctx, m.from) ? 'You' : name(m.from)}: </strong>}
-            {m.text}
+            {to !== 'notes' && m.from && <strong>{isMe(ctx, m.from) ? 'You' : name(m.from)}: </strong>}
+            {m.from ? m.text : <em className="muted">{m.text}</em>}
           </div>
         ))}
       </div>
@@ -415,9 +416,8 @@ function BanishReveal({ ctx }: { ctx: Ctx }) {
 // ---------- night ----------
 
 function Night({ ctx }: { ctx: Ctx }) {
-  const { view, name, send } = ctx;
+  const { view, name } = ctx;
   const me = view.me;
-  const [msg, setMsg] = useState('');
   const [recruitMode, setRecruitMode] = useState(false);
   if (!me?.alive)
     return (
@@ -478,7 +478,6 @@ function Night({ ctx }: { ctx: Ctx }) {
             {teamAlive.length > 1 && <p className="muted">{agreed ? '✅ Agreed' : '⚠️ Pick the same person'}</p>}
           </>
         )}
-        <TraitorChat ctx={ctx} msg={msg} setMsg={setMsg} send={send} solo={teamAlive.length <= 1} />
         <Progress ctx={ctx} />
       </Card>
     );
@@ -526,58 +525,6 @@ function OfferCard({ ctx }: { ctx: Ctx }) {
         </button>
       </div>
     </Card>
-  );
-}
-
-function TraitorChat({
-  ctx,
-  msg,
-  setMsg,
-  send,
-  solo,
-}: {
-  ctx: Ctx;
-  msg: string;
-  setMsg: (m: string) => void;
-  send: Ctx['send'];
-  solo: boolean;
-}) {
-  const t = ctx.view.traitor;
-  if (!t) return null;
-  const lines = t.chat.slice(-8);
-  if (solo && !lines.length) return null;
-  return (
-    <>
-      <div className="chat">
-        {lines.length === 0 && <div className="muted">💬 Traitor chat</div>}
-        {lines.map((m, i) => (
-          <div key={i} className={m.from ? '' : 'muted'}>
-            {m.from ? (
-              <>
-                <strong>{isMe(ctx, m.from) ? 'You' : ctx.name(m.from)}:</strong> {m.text}
-              </>
-            ) : (
-              <em>{m.text}</em>
-            )}
-          </div>
-        ))}
-      </div>
-      {!solo && (
-        <form
-          className="row"
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (msg.trim()) send({ action: 'chat', code: ctx.view.code, text: msg });
-            setMsg('');
-          }}
-        >
-          <input value={msg} onChange={(e) => setMsg(e.target.value)} placeholder="Message" maxLength={200} />
-          <button type="submit" className="small-btn">
-            Send
-          </button>
-        </form>
-      )}
-    </>
   );
 }
 

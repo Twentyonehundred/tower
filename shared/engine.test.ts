@@ -237,14 +237,15 @@ describe('missions', () => {
     const notLeader = s.order.find((id) => id !== leader)!;
     const traitor = s.order.find((id) => s.players[id].role === 'traitor')!;
     const faithful = s.order.filter((id) => s.players[id].role === 'faithful');
-    expect(act(s, notLeader, { kind: 'team', ids: [traitor, faithful[0], faithful[1]] }, rng, 0)).toMatch(/leader/);
-    expect(act(s, leader, { kind: 'team', ids: [traitor, faithful[0]] }, rng, 0)).toMatch(/exactly 3/);
-    expect(act(s, leader, { kind: 'team', ids: [traitor, faithful[0], faithful[1]] }, rng, 0)).toBeNull();
+    expect(ph.mission.teamSize).toBe(4); // 8 players: half the table
+    const team = [traitor, faithful[0], faithful[1], faithful[2]];
+    expect(act(s, notLeader, { kind: 'team', ids: team }, rng, 0)).toMatch(/leader/);
+    expect(act(s, leader, { kind: 'team', ids: team.slice(0, 3) }, rng, 0)).toMatch(/exactly 4/);
+    expect(act(s, leader, { kind: 'team', ids: team }, rng, 0)).toBeNull();
     expect(act(s, faithful[0], { kind: 'envelope', choice: 'sabotage' }, rng, 0)).toMatch(/Only Traitors/);
-    act(s, faithful[0], { kind: 'envelope', choice: 'succeed' }, rng, 0);
-    act(s, faithful[1], { kind: 'envelope', choice: 'succeed' }, rng, 0);
+    for (const id of faithful.slice(0, 3)) act(s, id, { kind: 'envelope', choice: 'succeed' }, rng, 0);
     act(s, traitor, { kind: 'envelope', choice: 'sabotage' }, rng, 0);
-    expect(phase(s)).toMatchObject({ type: 'missionResult', success: false, shieldGiven: false, summary: '1 envelope was sabotaged.' });
+    expect(phase(s)).toMatchObject({ type: 'missionResult', success: false, shieldGiven: false, summary: '1 envelope was sabotaged.', potGain: 500 });
     expect(shields(s)).toBe(0);
   });
 
@@ -272,6 +273,22 @@ describe('missions', () => {
     act(s, key, { kind: 'vaultCode', code: secret.code }, rng, 0);
     expect(phase(s)).toMatchObject({ type: 'missionResult', success: true, shieldGiven: true });
     expect(shields(s)).toBe(1);
+  });
+
+  it('The Vault: every box is shared by at least two players, and everyone holds one', () => {
+    for (let n = 3; n <= 15; n++) {
+      const rng = seeded(n);
+      const s = createGame('TEST', 0, { missions: ['vault'], minPlayers: 3 });
+      for (let i = 0; i < n; i++) addPlayer(s, { id: `p${i}`, name: `P${i}`, token: '' }, 0);
+      startGame(s, rng, 0);
+      for (const id of s.order) act(s, id, { kind: 'ready' }, rng, 0); // role reveal
+      for (const id of s.order) act(s, id, { kind: 'ready' }, rng, 0); // briefing
+      const secret = s.missionSecret;
+      if (secret?.type !== 'vault') throw new Error(`n=${n}: ${phase(s).type}`);
+      expect(secret.code.length, `n=${n}`).toBe(Math.max(3, Math.min(5, Math.floor(n / 2))));
+      for (const ids of secret.holders) expect(new Set(ids).size, `n=${n}`).toBeGreaterThanOrEqual(2);
+      for (const id of s.order) expect(secret.holders.some((ids) => ids.includes(id)), `n=${n} ${id}`).toBe(true);
+    }
   });
 
   it('The Vault: a completed secret objective means no Shield even on success', () => {
@@ -317,9 +334,9 @@ describe('missions', () => {
       if (ph.type !== 'mission' || ph.mission.type !== 'balloon') break;
       act(s, ph.mission.order[ph.mission.turn], { kind: 'pump', count: 3 }, rng, 0);
     }
-    expect(phase(s)).toMatchObject({ type: 'missionResult', success: false, shieldGiven: false, potGain: 0 });
+    expect(phase(s)).toMatchObject({ type: 'missionResult', success: false, shieldGiven: false, potGain: 500 });
     expect(s.history.at(-1)?.summary).toContain(`at ${burstAt} pumps`);
-    expect(s.pot).toBe(0);
+    expect(s.pot).toBe(500); // a small consolation even when it pops
   });
 
   it('The Balloon: a majority cash-in banks the money; past the target gives a Shield', () => {

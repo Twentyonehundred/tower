@@ -327,3 +327,6 @@ button, .button { font-size: 1.15rem; font-weight: 800; padding: 17px 16px; bord
 .role-chip .hold-label { white-space: nowrap; }
 details summary, .players-card summary { font-family: var(--sans); font-weight: 800; font-size: 1.1rem; }
 .quiz-option .letter, .slot { font-family: var(--sans); font-weight: 800; }
+.header > div:first-child { min-width: 0; flex: 1; }
+.phase-title { font-size: 1.3rem; overflow: hidden; text-overflow: ellipsis; }
+.pot-chip, .role-chip, .host-chip { flex: none; }
